@@ -1,4 +1,5 @@
 import axios from 'axios'
+import type { JDStructured, SavedJobProfile, SavedJobSummary, ScoringSchema } from '../types'
 
 const BASE = import.meta.env.VITE_API_URL || ''
 
@@ -6,7 +7,27 @@ export const api = axios.create({ baseURL: BASE })
 
 export async function parseJD(jdText: string) {
   const res = await api.post('/api/jobs/parse', { jd_text: jdText })
-  return res.data as { jd_id: string; structured: unknown; scoring_schema: unknown }
+  return res.data as { jd_id: string; structured: JDStructured; scoring_schema: ScoringSchema }
+}
+
+export async function listSavedJobs() {
+  const res = await api.get('/api/jobs/saved')
+  return (res.data as { jobs: SavedJobSummary[] }).jobs
+}
+
+export async function getSavedJob(name: string) {
+  const res = await api.get(`/api/jobs/saved/${encodeURIComponent(name)}`)
+  return (res.data as { job: SavedJobProfile }).job
+}
+
+export async function saveJobProfile(payload: {
+  name: string
+  jd_text: string
+  structured: JDStructured
+  scoring_schema: ScoringSchema
+}) {
+  const res = await api.post('/api/jobs/saved', payload)
+  return (res.data as { job: SavedJobProfile }).job
 }
 
 export async function processResumes(

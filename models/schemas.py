@@ -142,6 +142,11 @@ class CandidateResult(BaseModel):
     preview_available: bool = False
 
 
+class ProcessedCandidateRecord(BaseModel):
+    candidate: CandidateResult
+    resume_structured: ResumeStructured = Field(default_factory=ResumeStructured)
+
+
 class SessionInfo(BaseModel):
     session_id: str
     jd_hash: str
@@ -161,6 +166,40 @@ class ParseJDResponse(BaseModel):
     jd_id: str
     structured: JobDescriptionStructured
     scoring_schema: ScoringSchema
+
+
+class SavedJobProfile(BaseModel):
+    name: str
+    jd_text: str
+    structured: JobDescriptionStructured
+    scoring_schema: ScoringSchema
+    created_at: str
+    updated_at: str
+
+
+class SavedJobProfileSummary(BaseModel):
+    name: str
+    role_title: str
+    updated_at: str
+
+
+class SaveJobProfileRequest(BaseModel):
+    name: str
+    jd_text: str
+    structured: JobDescriptionStructured
+    scoring_schema: ScoringSchema
+
+
+class SaveJobProfileResponse(BaseModel):
+    job: SavedJobProfile
+
+
+class ListSavedJobsResponse(BaseModel):
+    jobs: list[SavedJobProfileSummary]
+
+
+class GetSavedJobResponse(BaseModel):
+    job: SavedJobProfile
 
 
 class StartProcessingResponse(BaseModel):

@@ -14,7 +14,7 @@ from typing import Any
 
 from core.config import get_settings
 from core.logging_config import get_logger
-from models.schemas import CandidateResult, SessionInfo
+from models.schemas import CandidateResult, ProcessedCandidateRecord, ResumeStructured, SessionInfo
 from agents.resume_agent import resume_graph, ResumeState
 from server.ws.manager import manager
 
@@ -25,7 +25,7 @@ ALLOWED_EXTENSIONS = {".pdf", ".docx"}
 
 # ─── In-memory session store (single-process) ─────────────────────────────────
 _sessions: dict[str, SessionInfo] = {}
-_results: dict[str, list[CandidateResult]] = {}
+_results: dict[str, list[ProcessedCandidateRecord]] = {}
 _previews: dict[str, dict[str, dict[str, str]]] = {}
 
 
@@ -46,7 +46,14 @@ def get_session(session_id: str) -> SessionInfo | None:
 
 
 def get_results(session_id: str) -> list[CandidateResult]:
-    return sorted(_results.get(session_id, []), key=lambda r: (r.score or -1), reverse=True)
+    records = _results.get(session_id, [])
+    candidates = [record.candidate for record in records]
+    return sorted(candidates, key=lambda r: (r.score or -1), reverse=True)
+
+
+def get_export_records(session_id: str) -> list[ProcessedCandidateRecord]:
+    records = _results.get(session_id, [])
+    return sorted(records, key=lambda record: (record.candidate.score or -1), reverse=True)
 
 
 def get_preview(session_id: str, candidate_id: str) -> dict[str, str] | None:
@@ -118,7 +125,7 @@ async def _process_single_resume(
     graduation_filter_dict: dict[str, Any],
     semaphore: asyncio.Semaphore,
     file_hash: str = "",
-) -> CandidateResult:
+) -> ProcessedCandidateRecord:
     """Run the LangGraph pipeline for one resume under the concurrency semaphore."""
     async with semaphore:
         logger.info("resume_processing_start", file=file_name, session=session_id)
@@ -152,7 +159,8 @@ async def _process_single_resume(
             }
 
         # Build CandidateResult from final state
-        result = _state_to_result(final_state, candidate_id, file_name)
+        record = _state_to_record(final_state, candidate_id, file_name)
+        result = record.candidate
 
         # Emit error event if pipeline failed before evaluate_node sent a result
         if result.stage != "done":
@@ -170,10 +178,10 @@ async def _process_single_resume(
                 pass
 
         logger.info("resume_processing_done", file=file_name, stage=result.stage, score=result.score)
-        return result
+        return record
 
 
-def _state_to_result(state: dict, candidate_id: str, file_name: str) -> CandidateResult:
+def _state_to_record(state: dict, candidate_id: str, file_name: str) -> ProcessedCandidateRecord:
     evaluation = state.get("evaluation") or {}
     resume = state.get("resume_structured") or {}
     personal = resume.get("personal_info", {}) if isinstance(resume, dict) else {}
@@ -186,21 +194,24 @@ def _state_to_result(state: dict, candidate_id: str, file_name: str) -> Candidat
     if state.get("error") and stage != "done":
         stage = "error"
 
-    return CandidateResult(
-        candidate_id=candidate_id,
-        file_name=file_name,
-        name=name,
-        email=personal.get("email"),
-        phone=personal.get("phone"),
-        score=evaluation.get("fit_score"),
-        explanation=evaluation.get("explanation", []),
-        stage=stage,
-        error=state.get("error"),
-        parse_method=state.get("parse_method"),
-        screening_outcome=state.get("screening_outcome", "error" if stage == "error" else "ranked"),
-        screening_reason=state.get("screening_reason"),
-        graduation_year_info=state.get("graduation_year_info") or {},
-        preview_available=state.get("file_type") == "pdf" and stage != "skipped",
+    return ProcessedCandidateRecord(
+        candidate=CandidateResult(
+            candidate_id=candidate_id,
+            file_name=file_name,
+            name=name,
+            email=personal.get("email"),
+            phone=personal.get("phone"),
+            score=evaluation.get("fit_score"),
+            explanation=evaluation.get("explanation", []),
+            stage=stage,
+            error=state.get("error"),
+            parse_method=state.get("parse_method"),
+            screening_outcome=state.get("screening_outcome", "error" if stage == "error" else "ranked"),
+            screening_reason=state.get("screening_reason"),
+            graduation_year_info=state.get("graduation_year_info") or {},
+            preview_available=state.get("file_type") == "pdf" and stage != "skipped",
+        ),
+        resume_structured=ResumeStructured.model_validate(resume if isinstance(resume, dict) else {}),
     )
 
 
@@ -223,7 +234,7 @@ async def run_pipeline(
     # ── Deduplicate by SHA-256 hash ───────────────────────────────────────────
     seen_hashes: dict[str, str] = {}   # hash → first file_name
     unique_files: list[tuple[str, str, str, str]] = []  # (path, name, type, hash)
-    duplicate_results: list[CandidateResult] = []
+    duplicate_records: list[ProcessedCandidateRecord] = []
 
     for file_path, file_name, file_type in files:
         with open(file_path, "rb") as f:
@@ -231,15 +242,17 @@ async def run_pipeline(
 
         if file_hash in seen_hashes:
             original = seen_hashes[file_hash]
-            dup_result = CandidateResult(
-                candidate_id=str(uuid.uuid4()),
-                file_name=file_name,
-                stage="skipped",
-                error=f"Duplicate of '{original}' — skipped",
-                screening_outcome="duplicate",
-                screening_reason=f"Duplicate of '{original}' — skipped",
+            dup_record = ProcessedCandidateRecord(
+                candidate=CandidateResult(
+                    candidate_id=str(uuid.uuid4()),
+                    file_name=file_name,
+                    stage="skipped",
+                    error=f"Duplicate of '{original}' — skipped",
+                    screening_outcome="duplicate",
+                    screening_reason=f"Duplicate of '{original}' — skipped",
+                ),
             )
-            duplicate_results.append(dup_result)
+            duplicate_records.append(dup_record)
             try:
                 os.unlink(file_path)
             except OSError:
@@ -250,12 +263,12 @@ async def run_pipeline(
             unique_files.append((file_path, file_name, file_type, file_hash))
 
     # Emit skipped duplicates immediately over WebSocket
-    for dup in duplicate_results:
+    for dup in duplicate_records:
         await manager.send(session_id, {
             "type": "result",
             "session_id": session_id,
-            "candidate_id": dup.candidate_id,
-            "result": dup.model_dump(),
+            "candidate_id": dup.candidate.candidate_id,
+            "result": dup.candidate.model_dump(),
         })
 
     semaphore = asyncio.Semaphore(settings.MAX_CONCURRENCY)
@@ -274,10 +287,10 @@ async def run_pipeline(
 
     completed = 0
     failed = 0
-    skipped = len(duplicate_results)
+    skipped = len(duplicate_records)
 
     # Add duplicate results to the session store
-    for dup in duplicate_results:
+    for dup in duplicate_records:
         _results[session_id].append(dup)
 
     for res in completed_results:
@@ -286,9 +299,9 @@ async def run_pipeline(
             failed += 1
         else:
             _results[session_id].append(res)
-            if res.stage == "done":
+            if res.candidate.stage == "done":
                 completed += 1
-            elif res.stage == "skipped":
+            elif res.candidate.stage == "skipped":
                 skipped += 1
             else:
                 failed += 1

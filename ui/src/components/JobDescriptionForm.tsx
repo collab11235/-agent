@@ -1,11 +1,13 @@
-import React, { useState } from 'react'
-import { Briefcase, ChevronRight, Loader2, Trash2, Plus } from 'lucide-react'
-import { parseJD } from '../api/client'
+import React, { useEffect, useState } from 'react'
+import { AxiosError } from 'axios'
+import { Briefcase, ChevronRight, Loader2, Plus, Trash2 } from 'lucide-react'
+import { getSavedJob, listSavedJobs, parseJD, saveJobProfile } from '../api/client'
 import type {
   GraduationYearFilterConfig,
   JDStructured,
-  ScoringSchema,
+  SavedJobSummary,
   ScoringDimension,
+  ScoringSchema,
 } from '../types'
 
 interface Props {
@@ -32,6 +34,11 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [preview, setPreview] = useState<JDStructured | null>(null)
+  const [savedJobs, setSavedJobs] = useState<SavedJobSummary[]>([])
+  const [loadingSavedJobs, setLoadingSavedJobs] = useState(true)
+  const [savedJobsError, setSavedJobsError] = useState<string | null>(null)
+  const [selectedSavedJob, setSelectedSavedJob] = useState('')
+  const [loadingSavedJob, setLoadingSavedJob] = useState(false)
   const [dims, setDims] = useState<ScoringDimension[]>([])
   const [showAddForm, setShowAddForm] = useState(false)
   const [newDim, setNewDim] = useState(EMPTY_NEW_DIM)
@@ -39,10 +46,47 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
   const [graduationFilter, setGraduationFilter] = useState<GraduationYearFilterConfig>(DEFAULT_GRADUATION_FILTER)
   const [yearInput, setYearInput] = useState('')
   const [yearError, setYearError] = useState<string | null>(null)
+  const [saveName, setSaveName] = useState('')
+  const [saveLoading, setSaveLoading] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [saveSuccess, setSaveSuccess] = useState<string | null>(null)
 
   const total = dims.reduce((s, d) => s + d.max_points, 0)
   const totalOk = total === 100
   const graduationFilterValid = !graduationFilter.enabled || graduationFilter.accepted_years.length > 0
+
+  useEffect(() => {
+    void refreshSavedJobs()
+  }, [])
+
+  const refreshSavedJobs = async () => {
+    setLoadingSavedJobs(true)
+    setSavedJobsError(null)
+    try {
+      setSavedJobs(await listSavedJobs())
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to load saved jobs'
+      setSavedJobsError(msg)
+    } finally {
+      setLoadingSavedJobs(false)
+    }
+  }
+
+  const applyParsedJD = (text: string, structured: JDStructured, schema: ScoringSchema) => {
+    setJdText(text)
+    setPreview(structured)
+    setDims(schema.dimensions)
+    setShowAddForm(false)
+    setNewDim(EMPTY_NEW_DIM)
+    setAddError(null)
+    setGraduationFilter(DEFAULT_GRADUATION_FILTER)
+    setYearInput('')
+    setYearError(null)
+    setSaveError(null)
+    setSaveSuccess(null)
+    setSaveName(structured.role_title)
+    onParsed(text, structured, schema)
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -52,21 +96,38 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
     setPreview(null)
     setDims([])
     setShowAddForm(false)
+    setSelectedSavedJob('')
     setGraduationFilter(DEFAULT_GRADUATION_FILTER)
     setYearInput('')
     setYearError(null)
+    setSaveError(null)
+    setSaveSuccess(null)
     try {
       const res = await parseJD(jdText)
-      const structured = res.structured as JDStructured
-      const schema = res.scoring_schema as ScoringSchema
-      setPreview(structured)
-      setDims(schema.dimensions)
-      onParsed(jdText, structured, schema)
+      applyParsedJD(jdText, res.structured, res.scoring_schema)
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to parse job description'
       setError(msg)
     } finally {
       setLoading(false)
+    }
+  }
+
+  const handleLoadSavedJob = async () => {
+    if (!selectedSavedJob) return
+    setLoadingSavedJob(true)
+    setError(null)
+    setSavedJobsError(null)
+    try {
+      const job = await getSavedJob(selectedSavedJob)
+      applyParsedJD(job.jd_text, job.structured, job.scoring_schema)
+      setSelectedSavedJob(job.name)
+      setSaveName(job.name)
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to load saved job'
+      setSavedJobsError(msg)
+    } finally {
+      setLoadingSavedJob(false)
     }
   }
 
@@ -102,6 +163,33 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
 
   const handleProceed = () => {
     onProceed({ dimensions: dims }, graduationFilter)
+  }
+
+  const handleSaveJob = async () => {
+    if (!preview || !jdText.trim() || !saveName.trim() || !totalOk) return
+    setSaveLoading(true)
+    setSaveError(null)
+    setSaveSuccess(null)
+    try {
+      const job = await saveJobProfile({
+        name: saveName,
+        jd_text: jdText,
+        structured: preview,
+        scoring_schema: { dimensions: dims },
+      })
+      setSaveSuccess(`Saved "${job.name}" for reuse.`)
+      setSelectedSavedJob(job.name)
+      await refreshSavedJobs()
+    } catch (err: unknown) {
+      if (err instanceof AxiosError) {
+        setSaveError(err.response?.data?.detail || 'Failed to save job profile')
+      } else {
+        const msg = err instanceof Error ? err.message : 'Failed to save job profile'
+        setSaveError(msg)
+      }
+    } finally {
+      setSaveLoading(false)
+    }
   }
 
   const addYear = (rawValue: string) => {
@@ -148,6 +236,54 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div className="flex-1">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-gray-500 mb-2">
+                Saved Jobs
+              </label>
+              <select
+                value={selectedSavedJob}
+                onChange={e => setSelectedSavedJob(e.target.value)}
+                disabled={loadingSavedJobs || loadingSavedJob}
+                className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
+              >
+                <option value="">Select a saved role…</option>
+                {savedJobs.map(job => (
+                  <option key={job.name} value={job.name}>
+                    {job.name} · {job.role_title}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={() => { void handleLoadSavedJob() }}
+              disabled={!selectedSavedJob || loadingSavedJobs || loadingSavedJob}
+              className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl border border-gray-200 bg-white text-sm font-semibold text-gray-700 hover:border-brand-300 hover:text-brand-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            >
+              {loadingSavedJob ? (
+                <><Loader2 className="w-4 h-4 animate-spin" /> Loading…</>
+              ) : (
+                <>Load Saved Job</>
+              )}
+            </button>
+          </div>
+          <div className="mt-2 flex items-center justify-between gap-3 text-xs text-gray-500">
+            <span>{loadingSavedJobs ? 'Loading saved jobs…' : `${savedJobs.length} saved role${savedJobs.length === 1 ? '' : 's'} available`}</span>
+            <button
+              type="button"
+              onClick={() => { void refreshSavedJobs() }}
+              className="font-medium text-brand-600 hover:text-brand-700"
+            >
+              Refresh
+            </button>
+          </div>
+          {savedJobsError && (
+            <p className="mt-2 text-xs text-red-600">{savedJobsError}</p>
+          )}
+        </div>
+
         <textarea
           value={jdText}
           onChange={e => setJdText(e.target.value)}
@@ -179,7 +315,6 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
 
       {preview && dims.length > 0 && (
         <div className="mt-8 space-y-4">
-          {/* JD summary */}
           <div className="rounded-xl border border-green-200 bg-green-50 p-5">
             <h3 className="font-semibold text-green-800 mb-3 flex items-center gap-2">
               <span className="w-5 h-5 rounded-full bg-green-500 text-white text-xs flex items-center justify-center">✓</span>
@@ -215,7 +350,42 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
             )}
           </div>
 
-          {/* Editable scoring schema */}
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h3 className="font-semibold text-emerald-900">Save This Job Profile</h3>
+                <p className="text-xs text-emerald-700 mt-1">
+                  Save the JD and reviewed rubric under a reusable name for future resume batches.
+                </p>
+              </div>
+              {saveSuccess && <span className="text-xs font-medium text-emerald-700">{saveSuccess}</span>}
+            </div>
+            <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+              <input
+                type="text"
+                value={saveName}
+                onChange={e => setSaveName(e.target.value)}
+                placeholder="Enter a saved job name"
+                className="w-full rounded-xl border border-emerald-200 bg-white px-4 py-3 text-sm text-gray-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
+              />
+              <button
+                type="button"
+                onClick={() => { void handleSaveJob() }}
+                disabled={saveLoading || !saveName.trim() || !totalOk}
+                className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                {saveLoading ? (
+                  <><Loader2 className="w-4 h-4 animate-spin" /> Saving…</>
+                ) : (
+                  <>Save Job Profile</>
+                )}
+              </button>
+            </div>
+            {saveError && (
+              <p className="mt-2 text-xs text-red-600">{saveError}</p>
+            )}
+          </div>
+
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-5">
             <div className="flex items-start justify-between gap-4">
               <div>
@@ -327,7 +497,6 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
               {dims.map((dim, idx) => (
                 <div key={dim.name} className="rounded-lg bg-white border border-blue-100 px-4 py-3 space-y-2">
                   <div className="flex items-center gap-2">
-                    {/* Label */}
                     <input
                       type="text"
                       value={dim.label}
@@ -335,7 +504,6 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
                       className="flex-1 min-w-0 text-sm font-medium text-gray-900 bg-transparent border-b border-transparent hover:border-gray-300 focus:border-brand-500 focus:outline-none py-0.5"
                       placeholder="Dimension label"
                     />
-                    {/* Points */}
                     <div className="flex items-center gap-1 shrink-0">
                       <input
                         type="number"
@@ -347,7 +515,6 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
                       />
                       <span className="text-xs text-gray-400">pts</span>
                     </div>
-                    {/* Delete */}
                     <button
                       type="button"
                       onClick={() => removeDim(idx)}
@@ -357,7 +524,6 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
-                  {/* Description */}
                   <input
                     type="text"
                     value={dim.description}
@@ -369,7 +535,6 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
               ))}
             </div>
 
-            {/* Add dimension */}
             {!showAddForm ? (
               <button
                 type="button"
@@ -427,7 +592,6 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
               </div>
             )}
 
-            {/* Total validation */}
             {!totalOk && (
               <p className="mt-3 text-xs text-red-600 font-medium">
                 Weights must sum to exactly 100. Current total: {total} pts.
@@ -435,7 +599,6 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
             )}
           </div>
 
-          {/* Proceed button */}
           <div className="flex justify-end">
             <button
               type="button"

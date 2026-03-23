@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     # Storage
     CACHE_DIR: str = "./cache"
     UPLOAD_DIR: str = "./uploads"
+    SAVED_JOBS_FILE: str = "./cache/saved_jobs.json"
 
     # App
     LOG_LEVEL: str = "INFO"

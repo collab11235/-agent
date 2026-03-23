@@ -3,7 +3,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 
 from server.export.excel import generate_excel
-from agents.orchestrator import get_results, get_session
+from agents.orchestrator import get_export_records, get_session
 from core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -16,12 +16,12 @@ async def export_excel(session_id: str):
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
-    results = get_results(session_id)
-    if not results:
+    records = get_export_records(session_id)
+    if not records:
         raise HTTPException(status_code=404, detail="No results available for export")
 
     try:
-        xlsx_bytes = generate_excel(results)
+        xlsx_bytes = generate_excel(records)
     except Exception as e:
         logger.error("excel_export_error", session_id=session_id, error=str(e))
         raise HTTPException(status_code=500, detail=f"Export failed: {e}")

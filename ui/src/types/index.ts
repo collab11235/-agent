@@ -115,4 +115,19 @@ export interface ScoringSchema {
   dimensions: ScoringDimension[]
 }
 
+export interface SavedJobSummary {
+  name: string
+  role_title: string
+  updated_at: string
+}
+
+export interface SavedJobProfile {
+  name: string
+  jd_text: string
+  structured: JDStructured
+  scoring_schema: ScoringSchema
+  created_at: string
+  updated_at: string
+}
+
 export type AppStep = 'jd' | 'upload' | 'processing' | 'results'
