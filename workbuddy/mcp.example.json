@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "resume-analysis": {
+      "type": "stdio",
+      "command": "D:/path/to/.venv-mcp/Scripts/python.exe",
+      "args": ["-m", "workbuddy.mcp_server"],
+      "cwd": "D:/path/to/resume-analysis-agent",
+      "env": {
+        "HOPEWISE_LOCAL_URL": "http://127.0.0.1:8090"
+      }
+    }
+  }
+}

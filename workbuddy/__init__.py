@@ -1,0 +1,1 @@
+"""Local WorkBuddy connector."""
