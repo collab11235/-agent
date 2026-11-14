@@ -44,7 +44,10 @@ def report_text(result: dict, ranked: list[dict]) -> str:
                 lines.append(f"- {_line(item.get('question'))}")
                 if item.get("follow_up"):
                     lines.append(f"  - 继续追问：{_line(item['follow_up'])}")
-        lines.extend(["", f"[打开完整版网页报告]({row['report']})", ""])
+        links = f"[打开完整版网页报告]({row['report']})"
+        if row.get("download"):
+            links += f" · [下载 Word 报告]({row['download']})"
+        lines.extend(["", links, ""])
     for row in result.get("results", []):
         if row["stage"] != "done":
             detail = row.get("error") or row.get("screening_reason") or "未产生评分。"

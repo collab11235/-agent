@@ -2,6 +2,7 @@
   "mcpServers": {
     "resume-analysis": {
       "type": "stdio",
+      "timeout": 60000,
       "command": "D:/path/to/.venv-mcp/Scripts/python.exe",
       "args": ["-m", "workbuddy.mcp_server"],
       "cwd": "D:/path/to/resume-analysis-agent",
