@@ -30,7 +30,7 @@ python -m venv .venv-mcp
 
 3. 按 [WorkBuddy 连接器文档](https://open.workbuddy.cn/docs/connector) 添加本地 MCP 配置。以 [mcp.example.json](../workbuddy/mcp.example.json) 为模板，把 `command` 和 `cwd` 换成实际绝对路径。若客户端不识别 `cwd`，在 `env` 中用 `PYTHONPATH` 指向项目目录。连接器独立安装，避免影响网页依赖。
 4. 在 WorkBuddy 输入「列出已保存岗位和主题，在合成人才库找做过 Python 的候选人，先给我候选人编号」。选定岗位、主题和人选后，让 WorkBuddy 提交分析。它先取得任务号，再查询进度和分数。报告在运行网页服务的电脑上打开。
-5. 面试官自带 PDF 或 DOCX 时，用 `browser_upload` 取网页入口。对话附件自动透传到 MCP 未经客户端实测。
+5. 自带 PDF 或 DOCX 时，先手动复制到 `HOPEWISE_RESUME_INBOX` 配置的专用目录，再调用 `start_file_analysis`，提供岗位名称、主题 ID、文件名。用返回的任务编号调用 `get_file_analysis` 查一次结果。网页入口也可通过 `browser_upload` 获取。分析时，网页服务会将简历文本交给其配置的模型。WorkBuddy 已能看到桌面附件路径，本工具的读取范围以专用目录为准。
 
 用官方 Python SDK 从本机验证工具列出、搜索、提交、查询进度和排序。参数填写网页上的已保存岗位名称。
 

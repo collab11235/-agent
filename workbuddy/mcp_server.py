@@ -2,6 +2,7 @@
 from io import BytesIO
 import json
 import os
+from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import quote, urlsplit
 from uuid import UUID
@@ -16,6 +17,7 @@ from .task_store import lookup, remember
 
 server = FastMCP("简历分析 Agent")
 source = DemoCandidateSource()
+UPLOAD_LIMIT = 20 * 1024 * 1024
 
 
 def origin() -> str:
@@ -75,11 +77,6 @@ async def start_demo_analysis(job_name: Annotated[str, Field(min_length=1, max_l
     records = [source.read(key) for key in dict.fromkeys(candidate_ids)]
     if any(row is None for row in records):
         raise ValueError("只接受合成人才库返回的候选人编号。")
-    job = (await request("GET", f"/api/jobs/saved/{quote(job_name, safe='')}"))["job"]
-    themes = await request("GET", "/api/themes")
-    theme = next((row["theme"] for row in themes if row["id"] == theme_id), None)
-    if theme is None:
-        raise ValueError("找不到所选主题。")
     files = []
     for row in records:
         document = Document()
@@ -88,14 +85,57 @@ async def start_demo_analysis(job_name: Annotated[str, Field(min_length=1, max_l
         stream = BytesIO()
         document.save(stream)
         files.append(("files", (f"{row.candidate_id}.docx", stream.getvalue())))
+    return await submit(job_name, theme_id, files, {f"{row.candidate_id}.docx": row.name for row in records})
+
+
+def read_inbox_file(file_name: str) -> bytes:
+    root = os.getenv("HOPEWISE_RESUME_INBOX")
+    if not root:
+        raise ValueError("请先在连接器配置中设置专用简历目录 HOPEWISE_RESUME_INBOX。")
+    if not file_name or any(char in file_name for char in ('/', '\\', ':', '\x00')):
+        raise ValueError("只接受专用简历目录内的文件名，不接受路径或下载地址。")
+    if Path(file_name).suffix.lower() not in {".pdf", ".docx"}:
+        raise ValueError("只支持 PDF 和 DOCX。")
+    try:
+        directory = Path(root).resolve(strict=True)
+        path = directory / file_name
+        if path.is_symlink() or path.resolve(strict=True).parent != directory or not path.is_file():
+            raise ValueError("文件必须是专用简历目录内的普通文件。")
+        with path.open("rb") as stream:
+            data = stream.read(UPLOAD_LIMIT + 1)
+    except OSError:
+        raise ValueError("请将文件放入专用简历目录，并检查文件名和读取权限。") from None
+    if not data or len(data) > UPLOAD_LIMIT:
+        raise ValueError("文件不能为空，大小不得超过 20 MiB。")
+    signature = b"%PDF-" if path.suffix.lower() == ".pdf" else b"PK\x03\x04"
+    if not data.startswith(signature):
+        raise ValueError("文件内容与扩展名不符。")
+    return data
+
+
+@server.tool(structured_output=True)
+async def start_file_analysis(job_name: Annotated[str, Field(min_length=1, max_length=150)],
+                              theme_id: Annotated[str, Field(min_length=1, max_length=80)],
+                              file_name: Annotated[str, Field(min_length=1, max_length=255)]) -> dict[str, Any]:
+    """仅在用户明确要求分析此文件后调用。文件须由用户放入专用简历目录。仅传文件名。提交到本机分析服务，服务会把简历文本交给配置的模型。"""
+    data = read_inbox_file(file_name)
+    return await submit(job_name, theme_id, [("files", (file_name, data))], {})
+
+
+async def submit(job_name: str, theme_id: str, files: list, names: dict[str, str]) -> dict[str, Any]:
+    job = (await request("GET", f"/api/jobs/saved/{quote(job_name, safe='')}"))["job"]
+    themes = await request("GET", "/api/themes")
+    theme = next((row["theme"] for row in themes if row["id"] == theme_id), None)
+    if theme is None:
+        raise ValueError("找不到所选主题。")
     result = await request("POST", "/api/resumes/process", data={
         "jd_text": job["jd_text"], "saved_job_name": job["name"],
         "scoring_schema_json": json.dumps(job["scoring_schema"], ensure_ascii=False),
         "analysis_theme_json": json.dumps(theme, ensure_ascii=False),
     }, files=files)
     session = str(UUID(result["session_id"]))
-    remember(origin(), session, {f"{row.candidate_id}.docx": row.name for row in records})
-    return {"source": "合成数据", "session_id": session, "total": result["total_files"], "status": "processing"}
+    remember(origin(), session, names)
+    return {"source": "合成数据" if names else "本机专用目录", "session_id": session, "total": result["total_files"], "status": "processing"}
 
 
 @server.tool(structured_output=True)
@@ -115,12 +155,18 @@ async def get_demo_analysis(session_id: str) -> dict[str, Any]:
         if row["stage"] == "done":
             candidate_id = str(UUID(row["candidate_id"]))
             ranked.append({"file_name": row["file_name"], "score": row["score"],
-                           "name": names.get(row["file_name"], row["file_name"]),
+                           "name": names.get(row["file_name"]) or row.get("name") or row["file_name"],
                            "report": f"{origin()}/api/resumes/report/{session_id}/{candidate_id}.html"})
     completed = sum(row["stage"] == "done" for row in progress) if progress else result["completed"]
     failed = sum(row["stage"] == "error" for row in progress) if progress else result["failed"]
     return {"status": result["status"], "total": result["total"], "completed": completed,
             "failed": failed, "ranked": sorted(ranked, key=lambda row: -row["score"]), "progress": progress}
+
+
+@server.tool(structured_output=True)
+async def get_file_analysis(session_id: str) -> dict[str, Any]:
+    """只查询一次本机任务状态，完成时返回候选人、分数和报告链接。"""
+    return await get_demo_analysis(session_id)
 
 
 if __name__ == "__main__":

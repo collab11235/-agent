@@ -14,7 +14,8 @@ async def run(job_name: str) -> None:
     async with stdio_client(params) as (reader, writer):
         async with ClientSession(reader, writer, read_timeout_seconds=timedelta(seconds=35)) as session:
             await session.initialize()
-            assert len((await session.list_tools()).tools) == 5
+            assert {"start_file_analysis", "get_file_analysis", "start_demo_analysis",
+                    "get_demo_analysis"} <= {tool.name for tool in (await session.list_tools()).tools}
 
             async def call(name, args=None):
                 result = await session.call_tool(name, args or {})
