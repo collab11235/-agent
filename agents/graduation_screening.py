@@ -81,11 +81,11 @@ def evaluate_graduation_year_filter(
     graduation_year = graduation_year_info.graduation_year
 
     if graduation_year is None:
-        selected_degree = graduation_year_info.selected_degree or "education history"
+        selected_degree = graduation_year_info.selected_degree or "教育经历"
         return {
             "stage": "review",
             "screening_outcome": "review",
-            "screening_reason": f"Graduation year could not be determined for {selected_degree}.",
+            "screening_reason": f"无法根据{selected_degree}确定毕业年份。",
             "graduation_year_info": graduation_year_info.model_dump(),
         }
 
@@ -102,7 +102,7 @@ def evaluate_graduation_year_filter(
     return {
         "stage": "filtered",
         "screening_outcome": "filtered",
-        "screening_reason": f"Graduation year {graduation_year} is outside accepted years ({accepted}).",
+        "screening_reason": f"毕业年份 {graduation_year} 不在符合要求的年份内（{accepted}）。",
         "graduation_year_info": graduation_year_info.model_dump(),
     }
 
@@ -197,7 +197,7 @@ def _meaningful_tokens(value: str) -> set[str]:
 
 def _format_selected_degree(degree: str, field: str, institution: str) -> str | None:
     if degree and field:
-        return f"{degree} in {field}"
+        return f"{field} · {degree}"
     if degree:
         return degree
     if field:

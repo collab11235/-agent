@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { AxiosError } from 'axios'
 import { Briefcase, ChevronRight, Loader2, Plus, Trash2 } from 'lucide-react'
-import { getSavedJob, listSavedJobs, parseJD, saveJobProfile } from '../api/client'
+import { deleteSavedJob, getSavedJob, listSavedJobs, parseJD, previewJD, saveJobProfile } from '../api/client'
 import type {
   GraduationYearFilterConfig,
   JDStructured,
@@ -11,7 +11,8 @@ import type {
 } from '../types'
 
 interface Props {
-  onParsed: (jdText: string, structured: JDStructured, schema: ScoringSchema) => void
+  onParsed: (jdText: string, structured: JDStructured, schema: ScoringSchema, savedName?: string) => void
+  onInvalidate: () => void
   onProceed: (schema: ScoringSchema, graduationFilter: GraduationYearFilterConfig) => void
 }
 
@@ -27,9 +28,13 @@ const DEFAULT_GRADUATION_FILTER: GraduationYearFilterConfig = {
   degree_selection: 'highest_relevant_degree',
 }
 const CURRENT_YEAR = new Date().getFullYear()
+const seniorityLabels: Record<string, string> = {
+  Junior: '初级', 'Mid-level': '中级', Senior: '高级', Lead: '负责人', Principal: '资深专家',
+}
+
 const SUGGESTED_YEARS = Array.from({ length: 6 }, (_, idx) => CURRENT_YEAR - 1 + idx)
 
-export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => {
+export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed, onInvalidate }) => {
   const [jdText, setJdText] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -38,6 +43,8 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
   const [loadingSavedJobs, setLoadingSavedJobs] = useState(true)
   const [savedJobsError, setSavedJobsError] = useState<string | null>(null)
   const [selectedSavedJob, setSelectedSavedJob] = useState('')
+  const [editingSavedJob, setEditingSavedJob] = useState('')
+  const [savedText, setSavedText] = useState('')
   const [loadingSavedJob, setLoadingSavedJob] = useState(false)
   const [dims, setDims] = useState<ScoringDimension[]>([])
   const [showAddForm, setShowAddForm] = useState(false)
@@ -50,9 +57,12 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
   const [saveLoading, setSaveLoading] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null)
+  const [summary, setSummary] = useState('')
+  const [quick, setQuick] = useState<JDStructured | null>(null)
+  const [quickLoading, setQuickLoading] = useState(false)
 
   const total = dims.reduce((s, d) => s + d.max_points, 0)
-  const totalOk = total === 100
+  const totalOk = total === 100 && dims.every(d => d.max_points > 0 && d.label.trim() && d.description.trim())
   const graduationFilterValid = !graduationFilter.enabled || graduationFilter.accepted_years.length > 0
 
   useEffect(() => {
@@ -65,14 +75,14 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
     try {
       setSavedJobs(await listSavedJobs())
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to load saved jobs'
+      const msg = '加载已保存的岗位失败，请重试。'
       setSavedJobsError(msg)
     } finally {
       setLoadingSavedJobs(false)
     }
   }
 
-  const applyParsedJD = (text: string, structured: JDStructured, schema: ScoringSchema) => {
+  const applyParsedJD = (text: string, structured: JDStructured, schema: ScoringSchema, brief = '', savedName?: string) => {
     setJdText(text)
     setPreview(structured)
     setDims(schema.dimensions)
@@ -85,18 +95,19 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
     setSaveError(null)
     setSaveSuccess(null)
     setSaveName(structured.role_title)
-    onParsed(text, structured, schema)
+    setSummary(brief)
+    onParsed(text, structured, schema, savedName)
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!jdText.trim()) return
     setLoading(true)
+    onInvalidate()
     setError(null)
     setPreview(null)
     setDims([])
     setShowAddForm(false)
-    setSelectedSavedJob('')
     setGraduationFilter(DEFAULT_GRADUATION_FILTER)
     setYearInput('')
     setYearError(null)
@@ -104,31 +115,60 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
     setSaveSuccess(null)
     try {
       const res = await parseJD(jdText)
-      applyParsedJD(jdText, res.structured, res.scoring_schema)
+      applyParsedJD(jdText, res.structured, res.scoring_schema, res.summary)
+      if (editingSavedJob) setSaveName(editingSavedJob)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to parse job description'
+      const msg = '岗位解析失败，请重试。'
       setError(msg)
     } finally {
       setLoading(false)
     }
   }
 
-  const handleLoadSavedJob = async () => {
-    if (!selectedSavedJob) return
+  const handleLoadSavedJob = async (name: string) => {
+    setSelectedSavedJob(name)
+    setEditingSavedJob('')
+    setSavedText('')
+    if (!name) return
     setLoadingSavedJob(true)
     setError(null)
     setSavedJobsError(null)
     try {
-      const job = await getSavedJob(selectedSavedJob)
-      applyParsedJD(job.jd_text, job.structured, job.scoring_schema)
+      const job = await getSavedJob(name)
+      applyParsedJD(job.jd_text, job.structured, job.scoring_schema, job.summary, job.name)
+      setQuick(null)
       setSelectedSavedJob(job.name)
+      setEditingSavedJob(job.name)
+      setSavedText(job.jd_text)
       setSaveName(job.name)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to load saved job'
+      const msg = '加载岗位失败，请重试。'
       setSavedJobsError(msg)
     } finally {
       setLoadingSavedJob(false)
     }
+  }
+
+  const removeSavedJob = async () => {
+    if (!selectedSavedJob || !window.confirm(`删除「${selectedSavedJob}」？`)) return
+    try {
+      await deleteSavedJob(selectedSavedJob)
+      setSelectedSavedJob('')
+      setEditingSavedJob('')
+      setSavedText('')
+      if (preview) onParsed(jdText, preview, { dimensions: dims })
+      await refreshSavedJobs()
+    } catch {
+      setSavedJobsError('删除岗位失败，请重试。')
+    }
+  }
+
+  async function handleQuickPreview() {
+    setQuickLoading(true)
+    setError(null)
+    try { setQuick(await previewJD(jdText)) }
+    catch { setError('快速提取失败。') }
+    finally { setQuickLoading(false) }
   }
 
   const updatePts = (idx: number, raw: string) => {
@@ -150,18 +190,20 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
 
   const handleAddDim = () => {
     setAddError(null)
-    if (!newDim.label.trim()) { setAddError('Label is required.'); return }
-    if (!newDim.description.trim()) { setAddError('Description is required.'); return }
+    if (!newDim.label.trim()) { setAddError('请输入维度名称。'); return }
+    if (!newDim.description.trim()) { setAddError('请输入维度说明。'); return }
     const pts = parseInt(newDim.max_points as string, 10)
-    if (isNaN(pts) || pts <= 0) { setAddError('Points must be a positive number.'); return }
-    const name = toSnakeCase(newDim.label)
-    if (dims.some(d => d.name === name)) { setAddError('A dimension with this name already exists.'); return }
+    if (isNaN(pts) || pts <= 0) { setAddError('分值必须大于 0。'); return }
+    const name = toSnakeCase(newDim.label) || `custom_${crypto.randomUUID().replace(/-/g, '_')}`
+    if (dims.some(d => d.name === name || d.label.trim() === newDim.label.trim())) { setAddError('已有同名评分维度。'); return }
     setDims(prev => [...prev, { name, label: newDim.label.trim(), description: newDim.description.trim(), max_points: pts }])
     setNewDim(EMPTY_NEW_DIM)
     setShowAddForm(false)
   }
 
   const handleProceed = () => {
+    if (!preview) return
+    onParsed(jdText, preview, { dimensions: dims }, jdText.trim() === savedText.trim() ? editingSavedJob : undefined)
     onProceed({ dimensions: dims }, graduationFilter)
   }
 
@@ -176,15 +218,19 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
         jd_text: jdText,
         structured: preview,
         scoring_schema: { dimensions: dims },
-      })
-      setSaveSuccess(`Saved "${job.name}" for reuse.`)
+        summary,
+      }, editingSavedJob && editingSavedJob === saveName.trim() ? editingSavedJob : undefined)
+      setSaveSuccess(`已保存「${job.name}」，下次可直接加载。`)
       setSelectedSavedJob(job.name)
+      setEditingSavedJob(job.name)
+      setSavedText(job.jd_text)
+      onParsed(job.jd_text, job.structured, job.scoring_schema, job.name)
       await refreshSavedJobs()
     } catch (err: unknown) {
       if (err instanceof AxiosError) {
-        setSaveError(err.response?.data?.detail || 'Failed to save job profile')
+        setSaveError(err.response?.data?.detail || '保存岗位失败，请重试。')
       } else {
-        const msg = err instanceof Error ? err.message : 'Failed to save job profile'
+        const msg = '保存岗位失败，请重试。'
         setSaveError(msg)
       }
     } finally {
@@ -195,7 +241,7 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
   const addYear = (rawValue: string) => {
     const year = parseInt(rawValue.trim(), 10)
     if (isNaN(year) || year < 2000 || year > 2100) {
-      setYearError('Enter a valid graduation year.')
+      setYearError('请输入有效的毕业年份。')
       return
     }
     setGraduationFilter(prev => ({
@@ -229,9 +275,9 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
         <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-brand-600 mb-4">
           <Briefcase className="w-7 h-7 text-white" />
         </div>
-        <h1 className="text-3xl font-bold text-gray-900">Paste Your Job Description</h1>
+        <h1 className="text-3xl font-bold text-gray-900">输入岗位描述</h1>
         <p className="text-gray-500 mt-2">
-          We'll parse it and generate a scoring rubric you can customize before evaluating resumes.
+          系统会提取岗位要求并生成评分标准。你可以先调整标准，再上传简历。
         </p>
       </div>
 
@@ -240,15 +286,15 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
             <div className="flex-1">
               <label className="block text-xs font-semibold uppercase tracking-wider text-gray-500 mb-2">
-                Saved Jobs
+                已保存的岗位
               </label>
               <select
                 value={selectedSavedJob}
-                onChange={e => setSelectedSavedJob(e.target.value)}
-                disabled={loadingSavedJobs || loadingSavedJob}
+                onChange={e => { void handleLoadSavedJob(e.target.value) }}
+                disabled={loadingSavedJobs || loadingSavedJob || loading || quickLoading}
                 className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
               >
-                <option value="">Select a saved role…</option>
+                <option value="">请选择已保存的岗位…</option>
                 {savedJobs.map(job => (
                   <option key={job.name} value={job.name}>
                     {job.name} · {job.role_title}
@@ -258,25 +304,25 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
             </div>
             <button
               type="button"
-              onClick={() => { void handleLoadSavedJob() }}
+              onClick={() => { void removeSavedJob() }}
               disabled={!selectedSavedJob || loadingSavedJobs || loadingSavedJob}
               className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl border border-gray-200 bg-white text-sm font-semibold text-gray-700 hover:border-brand-300 hover:text-brand-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               {loadingSavedJob ? (
-                <><Loader2 className="w-4 h-4 animate-spin" /> Loading…</>
+                <><Loader2 className="w-4 h-4 animate-spin" /> 正在加载…</>
               ) : (
-                <>Load Saved Job</>
+                <>删除岗位</>
               )}
             </button>
           </div>
           <div className="mt-2 flex items-center justify-between gap-3 text-xs text-gray-500">
-            <span>{loadingSavedJobs ? 'Loading saved jobs…' : `${savedJobs.length} saved role${savedJobs.length === 1 ? '' : 's'} available`}</span>
+            <span>{loadingSavedJobs ? '正在加载岗位…' : `已有 ${savedJobs.length} 个岗位`}</span>
             <button
               type="button"
               onClick={() => { void refreshSavedJobs() }}
               className="font-medium text-brand-600 hover:text-brand-700"
             >
-              Refresh
+              刷新
             </button>
           </div>
           {savedJobsError && (
@@ -286,8 +332,14 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
 
         <textarea
           value={jdText}
-          onChange={e => setJdText(e.target.value)}
-          placeholder="Paste the full job description here…"
+          disabled={loading || loadingSavedJob || quickLoading}
+          onChange={e => {
+            setJdText(e.target.value)
+            setPreview(null)
+            setQuick(null)
+            onInvalidate()
+          }}
+          placeholder="在此粘贴完整的岗位描述…"
           rows={16}
           className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-800 placeholder-gray-400 shadow-sm focus:outline-none focus:ring-2 focus:ring-brand-500 resize-y font-mono"
         />
@@ -298,16 +350,24 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
           </div>
         )}
 
-        <div className="flex justify-end">
+        {quick && <div className="rounded-xl bg-white border p-4 text-sm">
+          <strong>快速预览 · {quick.role_title}</strong>
+          <p>必备技能：{quick.required_skills.join('、') || '待核实'} · 最低年限：{quick.min_years_experience ?? '待核实'}</p>
+          <p>职责：{quick.responsibilities.join('；') || '待核实'}</p>
+        </div>}
+        <div className="flex justify-end gap-3">
+          <button type="button" disabled={loading || quickLoading || loadingSavedJob || !jdText.trim()}
+            className="rounded-xl border bg-white px-4 py-2 text-sm disabled:opacity-50"
+            onClick={() => void handleQuickPreview()}>{quickLoading ? '正在提取…' : '快速提取字段'}</button>
           <button
             type="submit"
-            disabled={loading || !jdText.trim()}
+            disabled={loading || quickLoading || loadingSavedJob || !jdText.trim()}
             className="flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-600 text-white font-semibold text-sm hover:bg-brand-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-md"
           >
             {loading ? (
-              <><Loader2 className="w-4 h-4 animate-spin" /> Analyzing JD…</>
+              <><Loader2 className="w-4 h-4 animate-spin" /> 正在解析岗位描述…</>
             ) : (
-              <>Parse Job Description <ChevronRight className="w-4 h-4" /></>
+              <>解析岗位描述 <ChevronRight className="w-4 h-4" /></>
             )}
           </button>
         </div>
@@ -318,29 +378,33 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
           <div className="rounded-xl border border-green-200 bg-green-50 p-5">
             <h3 className="font-semibold text-green-800 mb-3 flex items-center gap-2">
               <span className="w-5 h-5 rounded-full bg-green-500 text-white text-xs flex items-center justify-center">✓</span>
-              JD Parsed Successfully
+              岗位解析完成
             </h3>
+            <label className="block text-sm mb-3">岗位总结
+              <textarea value={summary} maxLength={2500} onChange={e => setSummary(e.target.value)}
+                className="block mt-1 w-full rounded-lg border p-2 bg-white" rows={3} />
+            </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
               <div>
-                <span className="font-medium text-gray-700">Role:</span>{' '}
+                <span className="font-medium text-gray-700">岗位：</span>{' '}
                 <span className="text-gray-900">{preview.role_title}</span>
               </div>
               {preview.seniority_level && (
                 <div>
-                  <span className="font-medium text-gray-700">Seniority:</span>{' '}
-                  <span className="text-gray-900">{preview.seniority_level}</span>
+                  <span className="font-medium text-gray-700">级别：</span>{' '}
+                  <span className="text-gray-900">{seniorityLabels[preview.seniority_level] ?? preview.seniority_level}</span>
                 </div>
               )}
               {preview.min_years_experience !== undefined && preview.min_years_experience !== null && (
                 <div>
-                  <span className="font-medium text-gray-700">Min Experience:</span>{' '}
-                  <span className="text-gray-900">{preview.min_years_experience} yrs</span>
+                  <span className="font-medium text-gray-700">最低工作年限：</span>{' '}
+                  <span className="text-gray-900">{preview.min_years_experience} 年</span>
                 </div>
               )}
             </div>
             {preview.required_skills?.length > 0 && (
               <div className="mt-3">
-                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Required Skills</p>
+                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">必备技能</p>
                 <div className="flex flex-wrap gap-1.5">
                   {preview.required_skills.map(s => (
                     <span key={s} className="px-2 py-0.5 rounded-full bg-brand-100 text-brand-700 text-xs font-medium">{s}</span>
@@ -353,9 +417,9 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
           <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h3 className="font-semibold text-emerald-900">Save This Job Profile</h3>
+                <h3 className="font-semibold text-emerald-900">保存岗位配置</h3>
                 <p className="text-xs text-emerald-700 mt-1">
-                  Save the JD and reviewed rubric under a reusable name for future resume batches.
+                  保存岗位描述和评分标准，方便下次直接使用。
                 </p>
               </div>
               {saveSuccess && <span className="text-xs font-medium text-emerald-700">{saveSuccess}</span>}
@@ -365,7 +429,7 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
                 type="text"
                 value={saveName}
                 onChange={e => setSaveName(e.target.value)}
-                placeholder="Enter a saved job name"
+                placeholder="输入岗位配置名称"
                 className="w-full rounded-xl border border-emerald-200 bg-white px-4 py-3 text-sm text-gray-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
               />
               <button
@@ -375,9 +439,9 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
                 className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {saveLoading ? (
-                  <><Loader2 className="w-4 h-4 animate-spin" /> Saving…</>
+                  <><Loader2 className="w-4 h-4 animate-spin" /> 正在保存…</>
                 ) : (
-                  <>Save Job Profile</>
+                  <>保存岗位</>
                 )}
               </button>
             </div>
@@ -389,9 +453,9 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-5">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h3 className="font-semibold text-amber-900">Graduation Year Filter</h3>
+                <h3 className="font-semibold text-amber-900">毕业年份筛选</h3>
                 <p className="text-xs text-amber-700 mt-1">
-                  Optional. Use this for intern and fresher roles when only specific graduating batches should be considered.
+                  可选。实习或校招岗位限定毕业届别时使用。
                 </p>
               </div>
               <label className="inline-flex items-center gap-2 text-sm font-medium text-amber-900">
@@ -401,7 +465,7 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
                   onChange={e => toggleGraduationFilter(e.target.checked)}
                   className="rounded border-amber-300 text-brand-600 focus:ring-brand-500"
                 />
-                Enable filter
+                启用毕业年份筛选
               </label>
             </div>
 
@@ -409,7 +473,7 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
               <div className="mt-4 space-y-4">
                 <div>
                   <p className="text-xs font-semibold text-amber-800 uppercase tracking-wider mb-2">
-                    Accepted Graduation Years
+                    符合要求的毕业年份
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {SUGGESTED_YEARS.map(year => {
@@ -439,7 +503,7 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
                     max={2100}
                     value={yearInput}
                     onChange={e => setYearInput(e.target.value)}
-                    placeholder="Add another year"
+                    placeholder="输入其他年份"
                     className="w-full sm:w-44 text-sm border border-amber-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-1 focus:ring-brand-500"
                   />
                   <button
@@ -447,10 +511,10 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
                     onClick={() => addYear(yearInput)}
                     className="px-3 py-2 rounded-lg bg-white border border-amber-200 text-sm text-amber-900 hover:border-brand-300 transition-colors"
                   >
-                    Add year
+                    添加年份
                   </button>
                   <p className="text-xs text-amber-700">
-                    Unknown or low-confidence graduation years will go to manual review.
+                    毕业年份不明确或推断依据不足的简历会转人工复核。
                   </p>
                 </div>
 
@@ -473,7 +537,7 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
                 {yearError && <p className="text-xs text-red-600">{yearError}</p>}
                 {!graduationFilterValid && (
                   <p className="text-xs text-red-600 font-medium">
-                    Add at least one accepted graduation year to enable this filter.
+                    请至少添加一个符合要求的毕业年份。
                   </p>
                 )}
               </div>
@@ -482,15 +546,15 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
 
           <div className="rounded-xl border border-blue-200 bg-blue-50 p-5">
             <div className="flex items-start justify-between mb-1">
-              <h3 className="font-semibold text-blue-800">Scoring Rubric</h3>
+              <h3 className="font-semibold text-blue-800">评分标准</h3>
               <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
                 totalOk ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
               }`}>
-                {total} / 100 pts
+                {total} / 100 分
               </span>
             </div>
             <p className="text-xs text-blue-600 mb-4">
-              Edit labels, descriptions, and weights. Total must equal exactly 100.
+              可调整维度名称、说明和分值，总分必须为 100 分。
             </p>
 
             <div className="space-y-2">
@@ -502,7 +566,7 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
                       value={dim.label}
                       onChange={e => updateLabel(idx, e.target.value)}
                       className="flex-1 min-w-0 text-sm font-medium text-gray-900 bg-transparent border-b border-transparent hover:border-gray-300 focus:border-brand-500 focus:outline-none py-0.5"
-                      placeholder="Dimension label"
+                      placeholder="维度名称"
                     />
                     <div className="flex items-center gap-1 shrink-0">
                       <input
@@ -513,13 +577,13 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
                         onChange={e => updatePts(idx, e.target.value)}
                         className="w-14 text-center text-sm font-semibold rounded-lg border border-blue-200 bg-brand-50 text-brand-700 focus:outline-none focus:ring-1 focus:ring-brand-500 py-1"
                       />
-                      <span className="text-xs text-gray-400">pts</span>
+                      <span className="text-xs text-gray-400">分</span>
                     </div>
                     <button
                       type="button"
                       onClick={() => removeDim(idx)}
                       className="shrink-0 p-1 rounded-lg text-gray-300 hover:text-red-500 hover:bg-red-50 transition-colors"
-                      title="Remove dimension"
+                      title="删除维度"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -529,7 +593,7 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
                     value={dim.description}
                     onChange={e => updateDescription(idx, e.target.value)}
                     className="w-full text-xs text-gray-500 bg-transparent border-b border-transparent hover:border-gray-200 focus:border-brand-400 focus:outline-none py-0.5"
-                    placeholder="What does this dimension measure?"
+                    placeholder="填写这个维度的评分依据"
                   />
                 </div>
               ))}
@@ -541,23 +605,23 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
                 onClick={() => { setShowAddForm(true); setAddError(null) }}
                 className="mt-3 flex items-center gap-1.5 text-xs text-blue-600 hover:text-blue-800 font-medium"
               >
-                <Plus className="w-3.5 h-3.5" /> Add dimension
+                <Plus className="w-3.5 h-3.5" /> 添加维度
               </button>
             ) : (
               <div className="mt-3 rounded-lg bg-white border border-blue-200 px-4 py-3 space-y-2">
-                <p className="text-xs font-semibold text-gray-600">New Dimension</p>
+                <p className="text-xs font-semibold text-gray-600">新增评分维度</p>
                 <input
                   type="text"
                   value={newDim.label}
                   onChange={e => setNewDim(d => ({ ...d, label: e.target.value }))}
-                  placeholder="Label (e.g. Communication Skills)"
+                  placeholder="维度名称（例如沟通能力）"
                   className="w-full text-sm border border-gray-200 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-1 focus:ring-brand-500"
                 />
                 <input
                   type="text"
                   value={newDim.description}
                   onChange={e => setNewDim(d => ({ ...d, description: e.target.value }))}
-                  placeholder="Description (one sentence)"
+                  placeholder="用一句话描述评分标准"
                   className="w-full text-sm border border-gray-200 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-1 focus:ring-brand-500"
                 />
                 <div className="flex items-center gap-2">
@@ -567,10 +631,10 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
                     max={100}
                     value={newDim.max_points}
                     onChange={e => setNewDim(d => ({ ...d, max_points: e.target.value }))}
-                    placeholder="Points"
+                    placeholder="分值"
                     className="w-24 text-sm border border-gray-200 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-1 focus:ring-brand-500"
                   />
-                  <span className="text-xs text-gray-400">pts</span>
+                  <span className="text-xs text-gray-400">分</span>
                 </div>
                 {addError && <p className="text-xs text-red-600">{addError}</p>}
                 <div className="flex gap-2 pt-1">
@@ -579,14 +643,14 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
                     onClick={handleAddDim}
                     className="px-3 py-1.5 rounded-lg bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700 transition-colors"
                   >
-                    Add
+                    添加
                   </button>
                   <button
                     type="button"
                     onClick={() => { setShowAddForm(false); setNewDim(EMPTY_NEW_DIM); setAddError(null) }}
                     className="px-3 py-1.5 rounded-lg border border-gray-200 text-xs text-gray-600 hover:bg-gray-50 transition-colors"
                   >
-                    Cancel
+                    取消
                   </button>
                 </div>
               </div>
@@ -594,7 +658,7 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
 
             {!totalOk && (
               <p className="mt-3 text-xs text-red-600 font-medium">
-                Weights must sum to exactly 100. Current total: {total} pts.
+                各维度分值之和必须为 100 分，当前为 {total} 分。
               </p>
             )}
           </div>
@@ -606,7 +670,7 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
               disabled={!totalOk || !graduationFilterValid || dims.length === 0}
               className="flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-600 text-white font-semibold text-sm hover:bg-brand-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-md"
             >
-              Looks good — proceed to upload <ChevronRight className="w-4 h-4" />
+              确认评分标准，上传简历 <ChevronRight className="w-4 h-4" />
             </button>
           </div>
         </div>

@@ -14,17 +14,17 @@ router = APIRouter(prefix="/api/export", tags=["export"])
 async def export_excel(session_id: str):
     session = get_session(session_id)
     if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
+        raise HTTPException(status_code=404, detail="找不到本次筛选记录。")
 
     records = get_export_records(session_id)
     if not records:
-        raise HTTPException(status_code=404, detail="No results available for export")
+        raise HTTPException(status_code=404, detail="暂无可导出的筛选结果。")
 
     try:
         xlsx_bytes = generate_excel(records)
     except Exception as e:
         logger.error("excel_export_error", session_id=session_id, error=str(e))
-        raise HTTPException(status_code=500, detail=f"Export failed: {e}")
+        raise HTTPException(status_code=500, detail="导出失败，请重试。")
 
     return Response(
         content=xlsx_bytes,

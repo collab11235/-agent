@@ -3,6 +3,8 @@ system_template: |
 
   Your task: design a scoring schema (3–6 dimensions) whose max_points sum to EXACTLY 100.
 
+  - Write dimension labels and descriptions in Simplified Chinese. Keep dimension name identifiers in snake_case and preserve technical names.
+
   Rules:
   - Always include a "required_skills" dimension (minimum 25 pts)
   - Adapt weights to the role type:

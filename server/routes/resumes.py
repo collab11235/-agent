@@ -5,25 +5,34 @@ GET  /api/resumes/results/{session_id} — Fetch ranked results.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 from pathlib import Path
 
 import json as _json
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
+from starlette.concurrency import run_in_threadpool
 
 from core.config import get_settings
 from core.logging_config import get_logger
 from models.schemas import (
+    AnalysisTheme,
     GraduationYearFilterConfig,
     StartProcessingResponse,
     ScoringSchema,
 )
+from agents.analysis_theme import build_rubric, theme_title
+from agents.initial_screen import HardRequirement
+from pydantic import TypeAdapter
+from server.export.analysis import html_report, word_report
 from agents.jd_agent import parse_job_description
+from server.routes.jobs import lookup_job
 from agents.orchestrator import (
     close_session,
     create_session,
     get_preview,
+    get_progress,
     get_results,
     get_session,
     run_pipeline,
@@ -39,6 +48,8 @@ ALLOWED_TYPES = {
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
 }
 MAX_FILE_SIZE = 20 * 1024 * 1024  # 20 MB per file
+MAX_BATCH_FILES = 60
+MAX_BATCH_BYTES = 200 * 1024 * 1024
 
 
 @router.post("/process", response_model=StartProcessingResponse)
@@ -47,6 +58,9 @@ async def process_resumes(
     files: list[UploadFile] = File(...),
     scoring_schema_json: str | None = Form(None),
     graduation_filter_json: str | None = Form(None),
+    analysis_theme_json: str | None = Form(None),
+    saved_job_name: str | None = Form(None),
+    initial_rules_json: str | None = Form(None),
 ):
     """
     Accepts the raw JD text + uploaded resume files.
@@ -54,15 +68,34 @@ async def process_resumes(
     streams files to disk, then launches the async pipeline.
     """
     if not jd_text.strip():
-        raise HTTPException(status_code=400, detail="jd_text is required")
+        raise HTTPException(status_code=400, detail="请输入岗位描述。")
     if not files:
-        raise HTTPException(status_code=400, detail="At least one resume file is required")
+        raise HTTPException(status_code=400, detail="请上传至少一份简历。")
+    if len(files) > MAX_BATCH_FILES:
+        raise HTTPException(status_code=413, detail="每批最多上传 60 份简历。")
+    if sum(file.size or 0 for file in files) > MAX_BATCH_BYTES:
+        raise HTTPException(status_code=413, detail="每批文件总大小不能超过 200 MiB。")
+    try:
+        rules = TypeAdapter(list[HardRequirement]).validate_json(initial_rules_json) if initial_rules_json else []
+        if len(rules) > 5:
+            raise ValueError("每批最多五项硬条件。")
+    except ValueError as exc:
+        raise HTTPException(400, "初筛规则无效，请填写最多五项硬条件及对应的明确否定自述。") from exc
 
     # ── Step 1: Parse JD (cached) ──────────────────────────────────────────────
     try:
-        jd_id, jd_structured, scoring_schema = await parse_job_description(jd_text)
+        if saved_job_name:
+            saved = await run_in_threadpool(lookup_job, saved_job_name)
+            if not saved or saved.jd_text.replace("\r\n", "\n").strip() != jd_text.replace("\r\n", "\n").strip():
+                raise HTTPException(409, "岗位配置已变化，请重新选择已保存岗位。")
+            jd_id = hashlib.sha256(saved.jd_text.strip().encode()).hexdigest()
+            jd_structured, scoring_schema = saved.structured, saved.scoring_schema
+        else:
+            jd_id, jd_structured, scoring_schema = await parse_job_description(jd_text)
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"JD parsing failed: {e}")
+        raise HTTPException(status_code=500, detail="岗位解析失败，请重试。")
 
     jd_dict = jd_structured.model_dump()
 
@@ -71,9 +104,15 @@ async def process_resumes(
         try:
             scoring_schema_dict = ScoringSchema(**_json.loads(scoring_schema_json)).model_dump()
         except Exception as e:
-            raise HTTPException(status_code=400, detail=f"Invalid scoring_schema_json: {e}")
+            raise HTTPException(status_code=400, detail="评分标准格式有误，请检查后重试。")
     else:
         scoring_schema_dict = scoring_schema.model_dump()
+
+    try:
+        theme = AnalysisTheme.model_validate_json(analysis_theme_json) if analysis_theme_json else AnalysisTheme()
+        scoring_schema_dict = build_rubric(ScoringSchema.model_validate(scoring_schema_dict), theme).model_dump()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="评分标准或分析主题设置有误。") from exc
 
     if graduation_filter_json:
         try:
@@ -81,7 +120,7 @@ async def process_resumes(
                 **_json.loads(graduation_filter_json)
             ).model_dump()
         except Exception as e:
-            raise HTTPException(status_code=400, detail=f"Invalid graduation_filter_json: {e}")
+            raise HTTPException(status_code=400, detail="毕业年份筛选条件有误，请检查后重试。")
     else:
         graduation_filter_dict = GraduationYearFilterConfig().model_dump()
 
@@ -94,10 +133,10 @@ async def process_resumes(
         # Detect file type
         suffix = Path(upload.filename or "").suffix.lower()
         content_type = upload.content_type or ""
-        if suffix == ".pdf" or "pdf" in content_type:
+        if suffix == ".pdf":
             file_type = "pdf"
             ext = ".pdf"
-        elif suffix == ".docx" or "wordprocessingml" in content_type or "openxmlformats" in content_type:
+        elif suffix == ".docx":
             file_type = "docx"
             ext = ".docx"
         else:
@@ -107,7 +146,7 @@ async def process_resumes(
 
         # Stream to temp file
         try:
-            file_bytes = await upload.read()
+            file_bytes = await upload.read(MAX_FILE_SIZE + 1)
             if len(file_bytes) == 0:
                 logger.warning("skipped_empty_file", file=upload.filename)
                 skipped.append(upload.filename or "unknown")
@@ -124,10 +163,10 @@ async def process_resumes(
             skipped.append(upload.filename or "unknown")
 
     if not valid_files:
-        raise HTTPException(status_code=400, detail="No valid resume files could be processed")
+        raise HTTPException(status_code=400, detail="没有可处理的简历。请上传非空且不超过 20 MB 的 PDF 或 DOCX 文件。")
 
     # ── Create session & launch pipeline asynchronously ───────────────────────
-    session_id = create_session(jd_id, len(valid_files))
+    session_id = create_session(jd_id, len(valid_files), theme_title(theme), jd_structured.role_title)
     asyncio.create_task(
         run_pipeline(
             valid_files,
@@ -135,6 +174,7 @@ async def process_resumes(
             jd_dict,
             scoring_schema_dict,
             graduation_filter_dict,
+            [rule.model_dump() for rule in rules],
         )
     )
 
@@ -148,9 +188,10 @@ async def process_resumes(
     return StartProcessingResponse(
         session_id=session_id,
         total_files=len(valid_files),
+        skipped=skipped,
         message=(
-            f"Processing {len(valid_files)} resume(s). "
-            + (f"{len(skipped)} file(s) skipped: {skipped}." if skipped else "")
+            f"正在处理 {len(valid_files)} 份简历。"
+            + (f"已跳过 {len(skipped)} 份文件（{', '.join(skipped)}）。" if skipped else "")
         ),
     )
 
@@ -159,12 +200,15 @@ async def process_resumes(
 async def get_session_results(session_id: str):
     session = get_session(session_id)
     if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
+        raise HTTPException(status_code=404, detail="找不到本次筛选记录。")
 
     results = get_results(session_id)
     return {
         "session_id": session_id,
         "status": session.status,
+        "filtered": session.filtered,
+        "progress": get_progress(session_id) if session.status == "processing" else [],
+        "theme": session.theme_title,
         "total": session.total_files,
         "completed": session.completed,
         "failed": session.failed,
@@ -172,22 +216,39 @@ async def get_session_results(session_id: str):
     }
 
 
+@router.get("/report/{session_id}/{candidate_id}.{format}")
+def export_analysis(session_id: str, candidate_id: str, format: str):
+    session = get_session(session_id)
+    candidate = next((item for item in get_results(session_id) if item.candidate_id == candidate_id), None)
+    if not session or not candidate or not candidate.analysis or not candidate.analysis.report:
+        raise HTTPException(404, "报告尚不可用。")
+    headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
+    if format == "html":
+        headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+        return HTMLResponse(html_report(candidate, session.theme_title, session.role_title), headers=headers)
+    if format == "docx":
+        headers["Content-Disposition"] = 'attachment; filename="hopewise-resume-report.docx"'
+        return Response(word_report(candidate, session.theme_title, session.role_title), headers=headers,
+                        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    raise HTTPException(404, "报告格式不受支持。")
+
+
 @router.get("/preview-file/{session_id}/{candidate_id}")
 async def get_resume_preview(session_id: str, candidate_id: str):
     session = get_session(session_id)
     if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
+        raise HTTPException(status_code=404, detail="找不到本次筛选记录。")
 
     preview = get_preview(session_id, candidate_id)
     if not preview:
-        raise HTTPException(status_code=404, detail="Resume preview not available")
+        raise HTTPException(status_code=404, detail="当前简历无法预览。")
 
     if preview.get("content_type") != "application/pdf":
-        raise HTTPException(status_code=404, detail="Resume preview not available")
+        raise HTTPException(status_code=404, detail="当前简历无法预览。")
 
     file_path = preview.get("file_path")
     if not file_path or not os.path.exists(file_path):
-        raise HTTPException(status_code=404, detail="Resume preview not available")
+        raise HTTPException(status_code=404, detail="当前简历无法预览。")
 
     return FileResponse(
         path=file_path,
@@ -203,5 +264,5 @@ async def get_resume_preview(session_id: str, candidate_id: str):
 @router.delete("/session/{session_id}")
 async def delete_resume_session(session_id: str):
     if not close_session(session_id):
-        raise HTTPException(status_code=404, detail="Session not found")
-    return {"message": "Session closed"}
+        raise HTTPException(status_code=404, detail="找不到本次筛选记录。")
+    return {"message": "本次筛选已结束。"}

@@ -4,7 +4,7 @@ FROM python:3.12-slim AS base
 # System packages for OCR + PDF → image conversion
 RUN apt-get update && apt-get install -y --no-install-recommends \
     tesseract-ocr \
-    tesseract-ocr-eng \
+    tesseract-ocr-eng tesseract-ocr-chi-sim \
     poppler-utils \
     libgl1 \
     libglib2.0-0 \

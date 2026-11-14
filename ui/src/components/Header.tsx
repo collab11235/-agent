@@ -5,10 +5,10 @@ interface HeaderProps {
 }
 
 const STEPS = [
-  { num: 1, label: 'Job Description' },
-  { num: 2, label: 'Upload Resumes' },
-  { num: 3, label: 'Processing' },
-  { num: 4, label: 'Results' },
+  { num: 1, label: '主题与岗位' },
+  { num: 2, label: '上传简历' },
+  { num: 3, label: '处理中' },
+  { num: 4, label: '筛选结果' },
 ]
 
 export const Header: React.FC<HeaderProps> = ({ step }) => (
@@ -18,8 +18,8 @@ export const Header: React.FC<HeaderProps> = ({ step }) => (
         {/* Logo + brand */}
         <div className="flex items-center gap-3">
           <div>
-            <span className="text-white font-semibold text-lg tracking-tight">AI AFS</span>
-            <p className="text-gray-400 text-xs -mt-0.5">AI-Powered Resume Filtering System</p>
+            <span className="text-white font-semibold text-lg tracking-tight">简历分析 Agent</span>
+            <p className="text-gray-400 text-xs -mt-0.5">批量简历分析</p>
           </div>
         </div>
 

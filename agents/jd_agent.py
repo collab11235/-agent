@@ -48,9 +48,10 @@ async def parse_job_description(jd_text: str) -> tuple[str, JobDescriptionStruct
     jd_id = _hash_jd(jd_text)
 
     # ── Cache hit ──────────────────────────────────────────────────────────────
-    if jd_id in _cache:
+    cache_key = f"jd:zh-CN:{jd_id}"
+    if cache_key in _cache:
         logger.info("jd_cache_hit", jd_id=jd_id)
-        cached_dict = _cache[jd_id]
+        cached_dict = _cache[cache_key]
         structured = JobDescriptionStructured(**cached_dict)
     else:
         # ── Cache miss → LLM call ─────────────────────────────────────────────
@@ -68,7 +69,7 @@ async def parse_job_description(jd_text: str) -> tuple[str, JobDescriptionStruct
             raise
 
         # ── Persist to cache ───────────────────────────────────────────────────
-        _cache[jd_id] = structured.model_dump()
+        _cache[cache_key] = structured.model_dump()
         logger.info("jd_parsed_and_cached", jd_id=jd_id, role=structured.role_title)
 
     scoring_schema = await generate_scoring_schema(structured, jd_id)

@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { JDStructured, SavedJobProfile, SavedJobSummary, ScoringSchema } from '../types'
+import type { AnalysisTheme, JDStructured, SavedJobProfile, SavedJobSummary, ScoringSchema, Stage, WSResultMsg } from '../types'
 
 const BASE = import.meta.env.VITE_API_URL || ''
 
@@ -7,7 +7,11 @@ export const api = axios.create({ baseURL: BASE })
 
 export async function parseJD(jdText: string) {
   const res = await api.post('/api/jobs/parse', { jd_text: jdText })
-  return res.data as { jd_id: string; structured: JDStructured; scoring_schema: ScoringSchema }
+  return res.data as { jd_id: string; structured: JDStructured; scoring_schema: ScoringSchema; summary: string }
+}
+
+export async function previewJD(jdText: string) {
+  return (await api.post('/api/jobs/preview', { jd_text: jdText })).data as JDStructured
 }
 
 export async function listSavedJobs() {
@@ -25,9 +29,15 @@ export async function saveJobProfile(payload: {
   jd_text: string
   structured: JDStructured
   scoring_schema: ScoringSchema
-}) {
-  const res = await api.post('/api/jobs/saved', payload)
+  summary?: string
+}, existingName?: string) {
+  const res = existingName ? await api.put(`/api/jobs/saved/${encodeURIComponent(existingName)}`, payload) :
+    await api.post('/api/jobs/saved', payload)
   return (res.data as { job: SavedJobProfile }).job
+}
+
+export async function deleteSavedJob(name: string) {
+  await api.delete(`/api/jobs/saved/${encodeURIComponent(name)}`)
 }
 
 export async function processResumes(
@@ -35,16 +45,33 @@ export async function processResumes(
   files: File[],
   scoringSchema?: unknown,
   graduationFilter?: unknown,
+  theme?: AnalysisTheme,
+  savedJobName?: string,
+  initialRules?: { requirement: string; statement: string }[],
 ) {
   const form = new FormData()
   form.append('jd_text', jdText)
   if (scoringSchema) form.append('scoring_schema_json', JSON.stringify(scoringSchema))
   if (graduationFilter) form.append('graduation_filter_json', JSON.stringify(graduationFilter))
+  if (theme) form.append('analysis_theme_json', JSON.stringify(theme))
+  if (savedJobName) form.append('saved_job_name', savedJobName)
+  if (initialRules?.length) form.append('initial_rules_json', JSON.stringify(initialRules))
   files.forEach(f => form.append('files', f))
   const res = await api.post('/api/resumes/process', form, {
     headers: { 'Content-Type': 'multipart/form-data' },
   })
-  return res.data as { session_id: string; total_files: number; message: string }
+  return res.data as { session_id: string; total_files: number; message: string; skipped: string[] }
+}
+
+export async function getResumeResults(sessionId: string) {
+  const res = await api.get(`/api/resumes/results/${sessionId}`)
+  return res.data as { status: string; results: WSResultMsg['result'][]; progress?: {
+    candidate_id: string; file_name: string; stage: Stage
+  }[] }
+}
+
+export function getAnalysisReportUrl(sessionId: string, candidateId: string, format: 'html' | 'docx') {
+  return `${BASE}/api/resumes/report/${sessionId}/${candidateId}.${format}`
 }
 
 export function getExportUrl(sessionId: string) {

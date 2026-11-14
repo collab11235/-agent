@@ -27,17 +27,22 @@ ALLOWED_EXTENSIONS = {".pdf", ".docx"}
 _sessions: dict[str, SessionInfo] = {}
 _results: dict[str, list[ProcessedCandidateRecord]] = {}
 _previews: dict[str, dict[str, dict[str, str]]] = {}
+_worker_limit = asyncio.Semaphore(max(1, settings.MAX_CONCURRENCY))
+_progress: dict[str, dict[str, dict]] = {}
 
 
-def create_session(jd_hash: str, total_files: int) -> str:
+def create_session(jd_hash: str, total_files: int, theme_title: str = "通用简历分析", role_title: str = "") -> str:
     session_id = str(uuid.uuid4())
     _sessions[session_id] = SessionInfo(
         session_id=session_id,
         jd_hash=jd_hash,
         total_files=total_files,
+        theme_title=theme_title,
+        role_title=role_title,
     )
     _results[session_id] = []
     _previews[session_id] = {}
+    _progress[session_id] = {}
     return session_id
 
 
@@ -45,15 +50,32 @@ def get_session(session_id: str) -> SessionInfo | None:
     return _sessions.get(session_id)
 
 
+def get_progress(session_id: str) -> list[dict]:
+    return list(_progress.get(session_id, {}).values())
+
+
+def track_progress(session_id: str, candidate_id: str, stage: str, file_name: str) -> None:
+    if session_id in _progress:
+        _progress[session_id][candidate_id] = {
+            "candidate_id": candidate_id, "stage": stage, "file_name": file_name,
+        }
+
+
+def update_stage(session_id: str, candidate_id: str, stage: str) -> None:
+    item = _progress.get(session_id, {}).get(candidate_id)
+    if item:
+        item["stage"] = stage
+
+
 def get_results(session_id: str) -> list[CandidateResult]:
     records = _results.get(session_id, [])
     candidates = [record.candidate for record in records]
-    return sorted(candidates, key=lambda r: (r.score or -1), reverse=True)
+    return sorted(candidates, key=lambda r: r.score if r.score is not None else -1, reverse=True)
 
 
 def get_export_records(session_id: str) -> list[ProcessedCandidateRecord]:
     records = _results.get(session_id, [])
-    return sorted(records, key=lambda record: (record.candidate.score or -1), reverse=True)
+    return sorted(records, key=lambda record: record.candidate.score if record.candidate.score is not None else -1, reverse=True)
 
 
 def get_preview(session_id: str, candidate_id: str) -> dict[str, str] | None:
@@ -64,6 +86,7 @@ def close_session(session_id: str) -> bool:
     session = _sessions.pop(session_id, None)
     previews = _previews.pop(session_id, {})
     _results.pop(session_id, None)
+    _progress.pop(session_id, None)
 
     for preview in previews.values():
         file_path = preview.get("file_path")
@@ -87,6 +110,7 @@ def _build_initial_state(
     scoring_schema_dict: dict[str, Any],
     graduation_filter_dict: dict[str, Any],
     file_hash: str = "",
+    initial_rules: list[dict] | None = None,
 ) -> ResumeState:
     return ResumeState(
         file_name=file_name,
@@ -98,6 +122,8 @@ def _build_initial_state(
         jd_structured=jd_dict,
         scoring_schema=scoring_schema_dict,
         graduation_filter=graduation_filter_dict,
+        initial_rules=initial_rules or [],
+        initial_screen=None,
         raw_text=None,
         parse_method="primary",
         parse_confidence=0.0,
@@ -125,6 +151,7 @@ async def _process_single_resume(
     graduation_filter_dict: dict[str, Any],
     semaphore: asyncio.Semaphore,
     file_hash: str = "",
+    initial_rules: list[dict] | None = None,
 ) -> ProcessedCandidateRecord:
     """Run the LangGraph pipeline for one resume under the concurrency semaphore."""
     async with semaphore:
@@ -137,19 +164,19 @@ async def _process_single_resume(
             "candidate_id": candidate_id,
             "stage": "queued",
             "message": f"Starting {file_name}…",
-            "data": {},
+            "data": {"file_name": file_name},
         })
 
         initial_state = _build_initial_state(
             file_path, file_name, file_type, session_id, candidate_id,
-            jd_dict, scoring_schema_dict, graduation_filter_dict, file_hash
+            jd_dict, scoring_schema_dict, graduation_filter_dict, file_hash, initial_rules
         )
 
         try:
             final_state = await resume_graph.ainvoke(initial_state)
         except Exception as e:
             logger.error("graph_invocation_error", file=file_name, error=str(e))
-            final_state = {**initial_state, "stage": "error", "error": str(e)}
+            final_state = {**initial_state, "stage": "error", "error": "处理简历时出错，请重试。"}
 
         if file_type == "pdf":
             _previews.setdefault(session_id, {})[candidate_id] = {
@@ -161,6 +188,7 @@ async def _process_single_resume(
         # Build CandidateResult from final state
         record = _state_to_record(final_state, candidate_id, file_name)
         result = record.candidate
+        track_progress(session_id, candidate_id, result.stage, file_name)
 
         # Emit error event if pipeline failed before evaluate_node sent a result
         if result.stage != "done":
@@ -203,6 +231,8 @@ def _state_to_record(state: dict, candidate_id: str, file_name: str) -> Processe
             phone=personal.get("phone"),
             score=evaluation.get("fit_score"),
             explanation=evaluation.get("explanation", []),
+            analysis=evaluation or None,
+            initial_screen=state.get("initial_screen"),
             stage=stage,
             error=state.get("error"),
             parse_method=state.get("parse_method"),
@@ -221,6 +251,7 @@ async def run_pipeline(
     jd_dict: dict[str, Any],
     scoring_schema_dict: dict[str, Any],
     graduation_filter_dict: dict[str, Any],
+    initial_rules: list[dict] | None = None,
 ) -> None:
     """
     Process all resumes concurrently (up to MAX_CONCURRENCY at once).
@@ -237,8 +268,15 @@ async def run_pipeline(
     duplicate_records: list[ProcessedCandidateRecord] = []
 
     for file_path, file_name, file_type in files:
-        with open(file_path, "rb") as f:
-            file_hash = hashlib.sha256(f.read()).hexdigest()
+        try:
+            with open(file_path, "rb") as f:
+                file_hash = hashlib.file_digest(f, "sha256").hexdigest()
+        except OSError:
+            duplicate_records.append(ProcessedCandidateRecord(candidate=CandidateResult(
+                candidate_id=str(uuid.uuid4()), file_name=file_name, stage="error",
+                error="无法读取已上传文件。", screening_outcome="error",
+            )))
+            continue
 
         if file_hash in seen_hashes:
             original = seen_hashes[file_hash]
@@ -247,9 +285,9 @@ async def run_pipeline(
                     candidate_id=str(uuid.uuid4()),
                     file_name=file_name,
                     stage="skipped",
-                    error=f"Duplicate of '{original}' — skipped",
+                    error=f"与「{original}」重复，已跳过",
                     screening_outcome="duplicate",
-                    screening_reason=f"Duplicate of '{original}' — skipped",
+                    screening_reason=f"与「{original}」重复，已跳过",
                 ),
             )
             duplicate_records.append(dup_record)
@@ -264,6 +302,7 @@ async def run_pipeline(
 
     # Emit skipped duplicates immediately over WebSocket
     for dup in duplicate_records:
+        track_progress(session_id, dup.candidate.candidate_id, dup.candidate.stage, dup.candidate.file_name)
         await manager.send(session_id, {
             "type": "result",
             "session_id": session_id,
@@ -271,14 +310,13 @@ async def run_pipeline(
             "result": dup.candidate.model_dump(),
         })
 
-    semaphore = asyncio.Semaphore(settings.MAX_CONCURRENCY)
-
     tasks = []
     for file_path, file_name, file_type, file_hash in unique_files:
         candidate_id = str(uuid.uuid4())
+        track_progress(session_id, candidate_id, "queued", file_name)
         task = _process_single_resume(
             file_path, file_name, file_type, session_id, candidate_id,
-            jd_dict, scoring_schema_dict, graduation_filter_dict, semaphore, file_hash
+            jd_dict, scoring_schema_dict, graduation_filter_dict, _worker_limit, file_hash, initial_rules
         )
         tasks.append(task)
 
@@ -286,21 +324,27 @@ async def run_pipeline(
     completed_results = await asyncio.gather(*tasks, return_exceptions=True)
 
     completed = 0
-    failed = 0
-    skipped = len(duplicate_records)
+    failed = sum(r.candidate.stage == "error" for r in duplicate_records)
+    skipped = len(duplicate_records) - failed
 
     # Add duplicate results to the session store
     for dup in duplicate_records:
         _results[session_id].append(dup)
 
-    for res in completed_results:
+    for (_, file_name, _, _), res in zip(unique_files, completed_results):
         if isinstance(res, Exception):
             logger.error("task_exception", session_id=session_id, error=str(res))
+            _results[session_id].append(ProcessedCandidateRecord(candidate=CandidateResult(
+                candidate_id=str(uuid.uuid4()), file_name=file_name, stage="error",
+                error="处理简历时出错，请重试。", screening_outcome="error",
+            )))
             failed += 1
         else:
             _results[session_id].append(res)
             if res.candidate.stage == "done":
                 completed += 1
+            elif res.candidate.initial_screen:
+                session.filtered += 1
             elif res.candidate.stage == "skipped":
                 skipped += 1
             else:

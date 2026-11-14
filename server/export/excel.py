@@ -18,23 +18,23 @@ _THIN = Side(border_style="thin", color="D0D0D0")
 _BORDER = Border(left=_THIN, right=_THIN, top=_THIN, bottom=_THIN)
 
 HEADERS = [
-    "Name",
-    "Email",
-    "Phone",
-    "Score",
-    "Outcome",
-    "Reason",
-    "Graduation Year",
-    "Grad Year Source",
-    "Explanation",
-    "Location",
-    "Skills",
-    "Education",
-    "Work Experience",
-    "Projects",
-    "Publications",
-    "Certifications",
-    "Additional Info",
+    "姓名",
+    "邮箱",
+    "电话",
+    "分数",
+    "处理结果",
+    "筛选说明",
+    "毕业年份",
+    "毕业年份依据",
+    "评分理由",
+    "所在地",
+    "技能",
+    "教育经历",
+    "工作经历",
+    "项目经历",
+    "发表成果",
+    "证书",
+    "补充信息",
 ]
 COL_WIDTHS = [28, 34, 18, 10, 14, 42, 16, 16, 80, 24, 36, 44, 56, 44, 34, 34, 30]
 
@@ -46,7 +46,7 @@ def generate_excel(records: list[ProcessedCandidateRecord]) -> bytes:
     """
     wb = Workbook()
     ws = wb.active
-    ws.title = "Candidate Rankings"
+    ws.title = "候选人排名"
 
     # ── Header row ─────────────────────────────────────────────────────────────
     for col_idx, header in enumerate(HEADERS, start=1):
@@ -75,7 +75,10 @@ def generate_excel(records: list[ProcessedCandidateRecord]) -> bytes:
             if candidate.graduation_year_info.graduation_year is not None
             else "—"
         )
-        graduation_source = candidate.graduation_year_info.source.replace("_", " ").title()
+        graduation_source = {
+            "explicit": "简历明确注明", "inferred": "根据简历推断",
+            "unknown": "未知", "not_applicable": "不适用",
+        }[candidate.graduation_year_info.source]
         explanation = _merge_explanation(candidate.explanation)
         location = resume.personal_info.location or "—"
         skills = _join_lines(resume.skills)
@@ -196,7 +199,7 @@ def _format_projects(entries: list) -> str:
             lines.append(entry.description)
         technologies = ", ".join(item.strip() for item in entry.technologies if item and item.strip())
         if technologies:
-            lines.append(f"Tech: {technologies}")
+            lines.append(f"技术：{technologies}")
         if lines:
             blocks.append("\n".join(lines))
     return "\n\n".join(blocks) if blocks else "—"
@@ -239,16 +242,16 @@ def _format_date_range(start: str | None, end: str | None) -> str:
 
 def _format_outcome(candidate) -> str:
     if candidate.stage == "done":
-        return "Ranked"
+        return "已评分"
     if candidate.stage == "filtered":
-        return "Filtered"
+        return "未通过筛选"
     if candidate.stage == "review":
-        return "Manual Review"
+        return "待人工复核"
     if candidate.stage == "skipped":
-        return "Duplicate"
+        return "重复简历"
     if candidate.stage == "error":
-        return "Error"
-    return candidate.stage.replace("_", " ").title()
+        return "处理失败"
+    return "已跳过" if candidate.stage == "skipped" else "处理中"
 
 
 def _sort_key(record: ProcessedCandidateRecord) -> tuple[int, int]:

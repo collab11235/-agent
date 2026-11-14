@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react'
 import { Search, ChevronDown, ChevronUp, AlertTriangle, CheckCircle, XCircle, Eye } from 'lucide-react'
 import type { CandidateProgress } from '../types'
-import { getResumePreviewUrl } from '../api/client'
+import { getAnalysisReportUrl, getResumePreviewUrl } from '../api/client'
 
 interface Props {
   candidates: CandidateProgress[]
   sessionId: string
+  theme: string
 }
 
 type SortKey = 'score' | 'name'
@@ -25,37 +26,37 @@ function ScoreBadge({ score }: { score?: number }) {
 function StatusBadge({ stage }: { stage: string }) {
   if (stage === 'done') return (
     <span className="flex items-center gap-1 text-xs text-emerald-600 font-medium">
-      <CheckCircle className="w-3.5 h-3.5" /> Ranked
+      <CheckCircle className="w-3.5 h-3.5" /> 已评分
     </span>
   )
   if (stage === 'filtered') return (
     <span className="flex items-center gap-1 text-xs text-amber-700 font-medium">
-      <AlertTriangle className="w-3.5 h-3.5" /> Filtered
+      <AlertTriangle className="w-3.5 h-3.5" /> 未通过筛选
     </span>
   )
   if (stage === 'review') return (
     <span className="flex items-center gap-1 text-xs text-yellow-700 font-medium">
-      <AlertTriangle className="w-3.5 h-3.5" /> Review
+      <AlertTriangle className="w-3.5 h-3.5" /> 待人工复核
     </span>
   )
   if (stage === 'skipped') return (
     <span className="flex items-center gap-1 text-xs text-amber-600 font-medium">
-      <AlertTriangle className="w-3.5 h-3.5" /> Duplicate
+      <AlertTriangle className="w-3.5 h-3.5" /> 重复简历
     </span>
   )
   if (stage === 'error') return (
     <span className="flex items-center gap-1 text-xs text-red-500 font-medium">
-      <XCircle className="w-3.5 h-3.5" /> Error
+      <XCircle className="w-3.5 h-3.5" /> 处理失败
     </span>
   )
   return (
     <span className="flex items-center gap-1 text-xs text-amber-600 font-medium">
-      <AlertTriangle className="w-3.5 h-3.5" /> {stage}
+      <AlertTriangle className="w-3.5 h-3.5" /> 处理中
     </span>
   )
 }
 
-export const ResultsTable: React.FC<Props> = ({ candidates, sessionId }) => {
+export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, theme }) => {
   const [search, setSearch] = useState('')
   const [sortKey, setSortKey] = useState<SortKey>('score')
   const [sortDir, setSortDir] = useState<SortDir>('desc')
@@ -75,12 +76,14 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId }) => {
     }
     list.sort((a, b) => {
       if (sortKey === 'score') {
-        const sa = a.score ?? -1, sb = b.score ?? -1
+        if (a.score == null) return b.score == null ? 0 : 1
+        if (b.score == null) return -1
+        const sa = a.score, sb = b.score
         return sortDir === 'desc' ? sb - sa : sa - sb
       }
       const na = (a.name || a.fileName).toLowerCase()
       const nb = (b.name || b.fileName).toLowerCase()
-      return sortDir === 'desc' ? nb.localeCompare(na) : na.localeCompare(nb)
+      return sortDir === 'desc' ? nb.localeCompare(na, 'zh-CN') : na.localeCompare(nb, 'zh-CN')
     })
     return list
   }, [candidates, search, sortKey, sortDir, stageFilter])
@@ -102,10 +105,11 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId }) => {
       {/* Header */}
       <div className="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Candidate Rankings</h1>
+          <h1 className="text-2xl font-bold text-gray-900">候选人排名</h1>
           <p className="text-gray-500 text-sm mt-1">
-            {candidates.filter(c => c.stage === 'done').length} ranked
-            {warnings.length > 0 && ` · ${warnings.length} with issues`}
+            {candidates.filter(c => c.stage === 'done').length} 位已评分
+            {warnings.length > 0 && ` · ${warnings.length} 份需关注`}
+            {' · '}{theme}
           </p>
         </div>
       </div>
@@ -115,7 +119,7 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId }) => {
         <div className="mb-4 rounded-lg bg-amber-50 border border-amber-200 px-4 py-3">
           <p className="text-sm font-semibold text-amber-800 flex items-center gap-2 mb-1">
             <AlertTriangle className="w-4 h-4" />
-            {warnings.length} resume{warnings.length !== 1 ? 's' : ''} had issues
+            有 {warnings.length} 份简历需关注
           </p>
           <ul className="text-xs text-amber-700 space-y-0.5">
             {warnings.map(c => (
@@ -137,7 +141,7 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId }) => {
           <input
             value={search}
             onChange={e => setSearch(e.target.value)}
-            placeholder="Search by name or email…"
+            placeholder="按姓名或邮箱搜索…"
             className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-gray-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
           />
         </div>
@@ -152,9 +156,9 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId }) => {
                   : 'bg-white border border-gray-200 text-gray-600 hover:border-brand-300'
               }`}
             >
-              {f === 'all' ? `All (${candidates.length})` :
-               f === 'done' ? `Ranked (${candidates.filter(c => c.stage === 'done').length})` :
-               `Issues (${warnings.length})`}
+              {f === 'all' ? `全部（${candidates.length}）` :
+               f === 'done' ? `已评分（${candidates.filter(c => c.stage === 'done').length}）` :
+               `需关注（${warnings.length}）`}
             </button>
           ))}
         </div>
@@ -171,17 +175,17 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId }) => {
                   className="px-4 py-3 text-xs font-semibold text-gray-300 uppercase tracking-wider cursor-pointer select-none"
                   onClick={() => toggleSort('name')}
                 >
-                  <span className="flex items-center gap-1">Name <SortIcon k="name" /></span>
+                  <span className="flex items-center gap-1">姓名 <SortIcon k="name" /></span>
                 </th>
-                <th className="px-4 py-3 text-xs font-semibold text-gray-300 uppercase tracking-wider hidden sm:table-cell">Contact</th>
+                <th className="px-4 py-3 text-xs font-semibold text-gray-300 uppercase tracking-wider hidden sm:table-cell">联系方式</th>
                 <th
                   className="px-4 py-3 text-xs font-semibold text-gray-300 uppercase tracking-wider cursor-pointer select-none text-center"
                   onClick={() => toggleSort('score')}
                 >
-                  <span className="flex items-center justify-center gap-1">Score <SortIcon k="score" /></span>
+                  <span className="flex items-center justify-center gap-1">分数 <SortIcon k="score" /></span>
                 </th>
-                <th className="px-4 py-3 text-xs font-semibold text-gray-300 uppercase tracking-wider">Status</th>
-                <th className="px-4 py-3 text-xs font-semibold text-gray-300 uppercase tracking-wider hidden lg:table-cell">Explanation</th>
+                <th className="px-4 py-3 text-xs font-semibold text-gray-300 uppercase tracking-wider">状态</th>
+                <th className="px-4 py-3 text-xs font-semibold text-gray-300 uppercase tracking-wider hidden lg:table-cell">评分理由</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -196,7 +200,7 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId }) => {
                       <div className="font-medium text-gray-900">{c.name || '—'}</div>
                       <div className="text-gray-400 text-xs truncate max-w-[200px]">{c.fileName}</div>
                       {c.parseMethod === 'ocr' && (
-                        <span className="text-xs px-1.5 py-0.5 rounded bg-amber-100 text-amber-700">OCR</span>
+                        <span className="text-xs px-1.5 py-0.5 rounded bg-amber-100 text-amber-700">文字识别</span>
                       )}
                     </td>
                     <td className="px-4 py-3 hidden sm:table-cell">
@@ -233,25 +237,25 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId }) => {
                       <td colSpan={6} className="px-6 py-4">
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
                           <div>
-                            <p className="font-semibold text-gray-700 mb-1">Contact</p>
-                            <p className="text-gray-600">Email: {c.email || '—'}</p>
-                            <p className="text-gray-600">Phone: {c.phone || '—'}</p>
-                            <p className="text-gray-500 text-xs mt-1">File: {c.fileName}</p>
-                            {c.parseMethod && <p className="text-gray-500 text-xs">Parsed via: {c.parseMethod}</p>}
+                            <p className="font-semibold text-gray-700 mb-1">联系方式</p>
+                            <p className="text-gray-600">邮箱： {c.email || '—'}</p>
+                            <p className="text-gray-600">电话： {c.phone || '—'}</p>
+                            <p className="text-gray-500 text-xs mt-1">文件： {c.fileName}</p>
+                            {c.parseMethod && <p className="text-gray-500 text-xs">解析方式：{c.parseMethod === 'ocr' ? '文字识别' : '文本提取'}</p>}
                             {c.graduationYearInfo.selected_degree && (
                               <p className="text-gray-500 text-xs">
-                                Degree used: {c.graduationYearInfo.selected_degree}
+                                选用学位： {c.graduationYearInfo.selected_degree}
                               </p>
                             )}
                             {c.graduationYearInfo.source !== 'not_applicable' && (
                               <p className="text-gray-500 text-xs">
-                                Graduation year: {c.graduationYearInfo.graduation_year ?? 'Unknown'} ({c.graduationYearInfo.source})
+                                毕业年份： {c.graduationYearInfo.graduation_year ?? '未知'} （{({ explicit: '简历明确注明', inferred: '根据简历推断', unknown: '未知', not_applicable: '不适用' })[c.graduationYearInfo.source]}）
                               </p>
                             )}
                           </div>
                           {c.explanation && c.explanation.length > 0 && (
                             <div>
-                              <p className="font-semibold text-gray-700 mb-1">Evaluation Rationale</p>
+                              <p className="font-semibold text-gray-700 mb-1">评分理由</p>
                               <ul className="space-y-1.5">
                                 {c.explanation.map((b, i) => (
                                   <li key={i} className="flex gap-2 text-gray-600 text-xs">
@@ -262,16 +266,34 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId }) => {
                               </ul>
                             </div>
                           )}
+                          {c.analysis?.report && (
+                            <div className="sm:col-span-2 rounded-lg bg-white border border-gray-200 p-4">
+                              <p className="font-semibold text-gray-900 mb-1">综合画像</p>
+                              <p className="text-gray-700">{c.analysis.report.summary}</p>
+                              <p className="mt-3 text-xs text-gray-600">打开网页报告查看分项证据和面试追问，也可以从浏览器打印为 PDF。</p>
+                              <div className="mt-2 flex flex-wrap gap-4">
+                                <a className="font-medium text-brand-700 underline"
+                                  href={getAnalysisReportUrl(sessionId, c.candidateId, 'html')}
+                                  target="_blank" rel="noreferrer">打开 HTML 报告</a>
+                                <a className="font-medium text-brand-700 underline"
+                                  href={getAnalysisReportUrl(sessionId, c.candidateId, 'docx')}>下载 Word</a>
+                              </div>
+                            </div>
+                          )}
                           {c.error && (
                             <div className="sm:col-span-2">
-                              <p className="font-semibold text-red-600 mb-1">Error Details</p>
+                              <p className="font-semibold text-red-600 mb-1">错误详情</p>
                               <p className="text-red-500 text-xs">{c.error}</p>
                             </div>
                           )}
                           {!c.error && c.screeningReason && (
                             <div className="sm:col-span-2">
-                              <p className="font-semibold text-amber-700 mb-1">Screening Details</p>
+                              <p className="font-semibold text-amber-700 mb-1">筛选详情</p>
                               <p className="text-amber-700 text-xs">{c.screeningReason}</p>
+                              {c.initialScreen && <>
+                                <blockquote className="mt-2 border-l-2 border-amber-400 pl-3">简历原文：{c.initialScreen.evidence}</blockquote>
+                                <p className="mt-2 text-gray-600">如需复核，关闭分层初筛后重新上传此简历进行完整评估。</p>
+                              </>}
                             </div>
                           )}
                           {c.previewAvailable && (
@@ -285,7 +307,7 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId }) => {
                                 className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm text-gray-700 hover:border-brand-300 hover:text-brand-700 transition-colors"
                               >
                                 <Eye className="w-4 h-4" />
-                                Preview Resume
+                                预览简历
                               </button>
                             </div>
                           )}
@@ -299,7 +321,7 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId }) => {
               {sorted.length === 0 && (
                 <tr>
                   <td colSpan={6} className="px-4 py-12 text-center text-gray-400 text-sm">
-                    No results match your search.
+                    未找到符合条件的候选人。
                   </td>
                 </tr>
               )}
@@ -318,8 +340,8 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId }) => {
           >
             <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
               <div className="min-w-0">
-                <h2 className="truncate text-lg font-semibold text-gray-900">{previewCandidate?.fileName || 'Resume preview'}</h2>
-                <p className="text-xs text-gray-500">Original submitted PDF</p>
+                <h2 className="truncate text-lg font-semibold text-gray-900">{previewCandidate?.fileName || '简历预览'}</h2>
+                <p className="text-xs text-gray-500">原始 PDF 简历</p>
               </div>
               <button
                 type="button"
@@ -328,7 +350,7 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId }) => {
                 }}
                 className="rounded-lg border border-gray-200 px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-50"
               >
-                Close
+                关闭
               </button>
             </div>
 

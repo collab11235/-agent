@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Loader2, CheckCircle, XCircle, AlertTriangle, FileText } from 'lucide-react'
-import { createWebSocket } from '../api/client'
-import type { CandidateProgress, Stage, WSMessage } from '../types'
+import { createWebSocket, getResumeResults } from '../api/client'
+import type { CandidateProgress, Stage, WSMessage, WSResultMsg } from '../types'
 
 interface Props {
   sessionId: string
@@ -10,20 +10,31 @@ interface Props {
 }
 
 const STAGE_LABEL: Record<Stage, string> = {
-  queued:     'Queued',
-  parsing:    'Parsing file',
-  extracting: 'Extracting data',
-  screening:  'Applying graduation filter',
-  evaluating: 'Evaluating fit',
-  done:       'Complete',
-  error:      'Error',
-  skipped:    'Skipped',
-  filtered:   'Filtered out',
-  review:     'Manual review',
+  queued:     '排队中',
+  parsing:    '解析文件',
+  initial_screen: '核对岗位硬条件',
+  extracting: '提取简历信息',
+  screening:  '检查毕业年份',
+  evaluating: '计算岗位匹配分数',
+  done:       '已完成',
+  error:      '处理失败',
+  skipped:    '已跳过',
+  filtered:   '未通过筛选',
+  review:     '待人工复核',
 }
 
-const STAGE_ORDER: Stage[] = ['queued', 'parsing', 'extracting', 'screening', 'evaluating', 'done']
+const STAGE_ORDER: Stage[] = ['queued', 'parsing', 'initial_screen', 'extracting', 'screening', 'evaluating', 'done']
 const FINAL_STAGES: Stage[] = ['done', 'error', 'skipped', 'filtered', 'review']
+
+function mapResult(r: WSResultMsg['result']): CandidateProgress {
+  return {
+    candidateId: r.candidate_id, fileName: r.file_name, name: r.name, email: r.email, phone: r.phone,
+    score: r.score, explanation: r.explanation, stage: r.stage, error: r.error, parseMethod: r.parse_method,
+    screeningOutcome: r.screening_outcome, screeningReason: r.screening_reason,
+    graduationYearInfo: r.graduation_year_info || { source: 'not_applicable' },
+    previewAvailable: Boolean(r.preview_available), analysis: r.analysis, initialScreen: r.initial_screen,
+  }
+}
 
 function StageBar({ stage }: { stage: Stage }) {
   const idx = STAGE_ORDER.indexOf(stage)
@@ -69,6 +80,44 @@ export const ProgressDashboard: React.FC<Props> = ({ sessionId, totalFiles, onCo
   useEffect(() => {
     const ws = createWebSocket(sessionId)
     wsRef.current = ws
+    let active = true
+    let reading = false
+    async function checkResults() {
+      if (!active || reading) return
+      reading = true
+      try {
+        const batch = await getResumeResults(sessionId)
+        if (active && batch.status === 'done') {
+          active = false
+          setCandidates(new Map(batch.results.map(r => [r.candidate_id, mapResult(r)])))
+          setIsDone(true)
+          ws.close()
+        } else if (active && batch.progress) {
+          const progress = batch.progress
+          setCandidates(prev => {
+            const next = new Map(prev)
+            for (const row of progress) {
+              const existing = next.get(row.candidate_id)
+              if (existing && (FINAL_STAGES.includes(existing.stage) ||
+                (!FINAL_STAGES.includes(row.stage) && STAGE_ORDER.indexOf(existing.stage) > STAGE_ORDER.indexOf(row.stage)))) continue
+              next.set(row.candidate_id, {
+                ...existing, candidateId: row.candidate_id, fileName: row.file_name, stage: row.stage,
+                screeningOutcome: existing?.screeningOutcome ?? 'ranked',
+                graduationYearInfo: existing?.graduationYearInfo ?? { source: 'not_applicable' },
+                previewAvailable: existing?.previewAvailable ?? false,
+              })
+            }
+            return next
+          })
+        }
+      } catch {
+        // The next poll can recover after a temporary connection loss.
+      } finally {
+        reading = false
+      }
+    }
+    const timer = window.setInterval(() => void checkResults(), 3000)
+    void checkResults()
 
     ws.onmessage = (event) => {
       const msg: WSMessage = JSON.parse(event.data)
@@ -78,7 +127,7 @@ export const ProgressDashboard: React.FC<Props> = ({ sessionId, totalFiles, onCo
           const next = new Map(prev)
           const existing = next.get(msg.candidate_id) || {
             candidateId: msg.candidate_id,
-            fileName: msg.candidate_id,
+            fileName: typeof msg.data?.file_name === 'string' ? msg.data.file_name : msg.candidate_id,
             stage: 'queued' as Stage,
             screeningOutcome: 'ranked' as const,
             graduationYearInfo: { source: 'not_applicable' as const },
@@ -91,33 +140,21 @@ export const ProgressDashboard: React.FC<Props> = ({ sessionId, totalFiles, onCo
         const r = msg.result
         setCandidates(prev => {
           const next = new Map(prev)
-          next.set(msg.candidate_id, {
-            candidateId: r.candidate_id,
-            fileName: r.file_name,
-            name: r.name,
-            email: r.email,
-            phone: r.phone,
-            score: r.score,
-            explanation: r.explanation,
-            stage: r.stage as Stage,
-            error: r.error,
-            parseMethod: r.parse_method,
-            screeningOutcome: r.screening_outcome,
-            screeningReason: r.screening_reason,
-            graduationYearInfo: r.graduation_year_info || { source: 'not_applicable' },
-            previewAvailable: Boolean(r.preview_available),
-          })
+          next.set(msg.candidate_id, mapResult(r))
           return next
         })
       } else if (msg.type === 'complete') {
-        setIsDone(true)
-        ws.close()
+        void checkResults()
       }
     }
 
-    ws.onerror = () => console.error('WebSocket error')
+    ws.onerror = () => console.error('实时进度连接出错')
 
-    return () => ws.close()
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      ws.close()
+    }
   }, [sessionId])
 
   useEffect(() => {
@@ -148,10 +185,10 @@ export const ProgressDashboard: React.FC<Props> = ({ sessionId, totalFiles, onCo
             ) : (
               <Loader2 className="w-6 h-6 text-brand-500 animate-spin" />
             )}
-            {isDone ? 'Processing Complete' : 'Processing Resumes…'}
+            {isDone ? '处理完成' : '正在处理简历…'}
           </h1>
           <p className="text-gray-500 text-sm mt-1">
-            {rankedCount} ranked · {issueCount} issues · {Math.max(totalFiles - resolvedCount, 0)} remaining
+            已评分 {rankedCount} 份 · 需关注 {issueCount} 份 · 剩余 {Math.max(totalFiles - resolvedCount, 0)} 份
           </p>
         </div>
       </div>
@@ -159,7 +196,7 @@ export const ProgressDashboard: React.FC<Props> = ({ sessionId, totalFiles, onCo
       {/* Progress bar */}
       <div className="mb-6">
         <div className="flex justify-between text-xs text-gray-500 mb-1">
-          <span>{progress}% complete</span>
+          <span>已完成 {progress}%</span>
           <span>{resolvedCount} / {totalFiles}</span>
         </div>
         <div className="h-2.5 bg-gray-200 rounded-full overflow-hidden">
@@ -182,7 +219,7 @@ export const ProgressDashboard: React.FC<Props> = ({ sessionId, totalFiles, onCo
                 : 'bg-white border border-gray-200 text-gray-600 hover:border-brand-300'
             }`}
           >
-            {f === 'error' ? 'Issues' : f.charAt(0).toUpperCase() + f.slice(1)}
+            {({ all: '全部', processing: '处理中', done: '已完成', error: '需关注' })[f]}
             {f === 'all' && ` (${all.length})`}
             {f === 'done' && ` (${rankedCount})`}
             {f === 'processing' && ` (${all.filter(c => !FINAL_STAGES.includes(c.stage)).length})`}
@@ -228,7 +265,7 @@ export const ProgressDashboard: React.FC<Props> = ({ sessionId, totalFiles, onCo
                   <p className="text-xs text-gray-400 mt-0.5">
                     {STAGE_LABEL[c.stage]}
                     {c.parseMethod === 'ocr' && (
-                      <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 text-xs">OCR</span>
+                      <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 text-xs">文字识别</span>
                     )}
                   </p>
                   <StageBar stage={c.stage} />
@@ -260,7 +297,7 @@ export const ProgressDashboard: React.FC<Props> = ({ sessionId, totalFiles, onCo
 
         {filtered.length === 0 && (
           <div className="text-center py-12 text-gray-400 text-sm">
-            No candidates in this view yet…
+            该分类下暂无简历。
           </div>
         )}
       </div>

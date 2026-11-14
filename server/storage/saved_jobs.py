@@ -51,7 +51,7 @@ class SavedJobStore:
         key = self._normalize_name(name)
         data = self._load()
         if key in data:
-            raise SavedJobConflictError(f"A saved job named '{name.strip()}' already exists")
+            raise SavedJobConflictError(f"已存在名为「{name.strip()}」的岗位。")
 
         now = datetime.now(timezone.utc).isoformat()
         profile = SavedJobProfile(

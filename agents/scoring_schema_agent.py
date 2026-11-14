@@ -31,7 +31,7 @@ async def generate_scoring_schema(jd: JobDescriptionStructured, jd_hash: str) ->
     Generate a scoring schema for the given JD.
     Returns from cache if the same JD was processed before.
     """
-    cache_key = f"schema:{jd_hash}"
+    cache_key = f"schema:zh-CN:{jd_hash}"
     if cache_key in _schema_cache:
         logger.info("schema_cache_hit", jd_hash=jd_hash)
         return ScoringSchema(**_schema_cache[cache_key])

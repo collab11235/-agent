@@ -34,7 +34,7 @@ def parse_with_ocr(file_bytes: bytes, file_name: str = "") -> ParseResult:
         pages_text: list[str] = []
         for i, img in enumerate(images):
             try:
-                text = pytesseract.image_to_string(img, lang="eng", config="--psm 1")
+                text = pytesseract.image_to_string(img, lang="chi_sim+eng", config="--psm 1")
                 text = text.strip()
                 if text:
                     pages_text.append(text)

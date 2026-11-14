@@ -1,6 +1,7 @@
 export type Stage =
   | 'queued'
   | 'parsing'
+  | 'initial_screen'
   | 'extracting'
   | 'screening'
   | 'evaluating'
@@ -45,6 +46,28 @@ export interface CandidateProgress {
   screeningReason?: string
   graduationYearInfo: GraduationYearInfo
   previewAvailable: boolean
+  analysis?: Evaluation
+  initialScreen?: { requirement: string; evidence: string }
+}
+
+export type ThemePreset = 'general' | 'delivery' | 'impact' | 'custom'
+
+export interface AnalysisTheme {
+  preset: ThemePreset
+  title: string
+  focus: string
+  dimensions?: ScoringDimension[]
+}
+
+export interface Evaluation {
+  fit_score: number
+  dimensions: { name: string; score: number; reason: string; evidence: string }[]
+  rubric: ScoringDimension[]
+  report?: {
+    summary: string
+    observations: { label: string; finding: string; evidence: string; limit: string }[]
+    questions: { target: string; question: string; follow_up: string; signals: string; evidence: string }[]
+  }
 }
 
 export interface WSProgressMsg {
@@ -75,6 +98,8 @@ export interface WSResultMsg {
     screening_reason?: string
     graduation_year_info?: GraduationYearInfo
     preview_available?: boolean
+    analysis?: Evaluation
+    initial_screen?: { requirement: string; evidence: string }
   }
 }
 
@@ -128,6 +153,7 @@ export interface SavedJobProfile {
   scoring_schema: ScoringSchema
   created_at: string
   updated_at: string
+  summary?: string
 }
 
 export type AppStep = 'jd' | 'upload' | 'processing' | 'results'

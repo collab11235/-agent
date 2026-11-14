@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from core.config import get_settings
 from core.logging_config import get_logger, setup_logging
-from server.routes import jobs, resumes, export as export_router
+from server.routes import jobs, resumes, themes, export as export_router
 from server.ws.manager import manager
 
 setup_logging()
@@ -31,7 +31,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="AI AFS",
+    title="简历分析 Agent",
     description="AI-powered Resume Filtering & Candidate Ranking System",
     version="1.0.0",
     lifespan=lifespan,
@@ -48,6 +48,7 @@ app.add_middleware(
 
 # ── REST Routers ──────────────────────────────────────────────────────────────
 app.include_router(jobs.router)
+app.include_router(themes.router)
 app.include_router(resumes.router)
 app.include_router(export_router.router)
 
@@ -70,4 +71,4 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
 # ── Health check ──────────────────────────────────────────────────────────────
 @app.get("/health")
 async def health():
-    return {"status": "ok", "app": "AI AFS", "model": settings.MODEL_NAME}
+    return {"status": "ok", "app": "简历分析 Agent", "model": settings.MODEL_NAME}

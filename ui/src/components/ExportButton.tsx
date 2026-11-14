@@ -15,7 +15,7 @@ export const ExportButton: React.FC<Props> = ({ sessionId, count }) => {
     try {
       const url = getExportUrl(sessionId)
       const res = await fetch(url)
-      if (!res.ok) throw new Error('Export failed')
+      if (!res.ok) throw new Error('导出失败')
       const blob = await res.blob()
       const a = document.createElement('a')
       a.href = URL.createObjectURL(blob)
@@ -24,7 +24,7 @@ export const ExportButton: React.FC<Props> = ({ sessionId, count }) => {
       URL.revokeObjectURL(a.href)
     } catch (e) {
       console.error(e)
-      alert('Export failed. Please try again.')
+      alert('导出失败，请重试。')
     } finally {
       setLoading(false)
     }
@@ -37,9 +37,9 @@ export const ExportButton: React.FC<Props> = ({ sessionId, count }) => {
       className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 text-white font-semibold text-sm hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-md"
     >
       {loading ? (
-        <><Loader2 className="w-4 h-4 animate-spin" /> Exporting…</>
+        <><Loader2 className="w-4 h-4 animate-spin" /> 正在导出…</>
       ) : (
-        <><Download className="w-4 h-4" /> Export Excel ({count})</>
+        <><Download className="w-4 h-4" /> 导出 Excel（{count} 份已评分）</>
       )}
     </button>
   )

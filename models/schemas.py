@@ -106,21 +106,54 @@ class ScoringSchema(BaseModel):
     dimensions: list[ScoringDimension]
 
 
+class AnalysisTheme(BaseModel):
+    preset: Literal["general", "delivery", "impact", "custom"] = "general"
+    title: str = Field(default="", max_length=60)
+    focus: str = Field(default="", max_length=500)
+    dimensions: list[ScoringDimension] = Field(default_factory=list, max_length=8)
+
+
 class DimensionScore(BaseModel):
     name: str
     score: int
     reason: str
+    evidence: str = ""
+
+
+class ReportObservation(BaseModel):
+    label: str
+    finding: str
+    evidence: str = ""
+    limit: str = ""
+
+
+class InterviewQuestion(BaseModel):
+    target: str
+    question: str
+    follow_up: str
+    signals: str
+    evidence: str = ""
+
+
+class AnalysisReport(BaseModel):
+    summary: str
+    observations: list[ReportObservation] = Field(default_factory=list, max_length=15)
+    questions: list[InterviewQuestion] = Field(default_factory=list, max_length=5)
 
 
 class DimensionEvaluation(BaseModel):
     scores: list[DimensionScore]
+    report: Optional[AnalysisReport] = None
 
 
 # ─── Evaluation Schema ─────────────────────────────────────────────────────────
 
 class EvaluationResult(BaseModel):
     fit_score: int = Field(..., ge=0, le=100)
-    explanation: list[str] = Field(..., min_length=3, max_length=3)
+    explanation: list[str] = Field(..., max_length=3)
+    dimensions: list[DimensionScore] = Field(default_factory=list)
+    rubric: list[ScoringDimension] = Field(default_factory=list)
+    report: Optional[AnalysisReport] = None
 
 
 # ─── Session / Pipeline State ──────────────────────────────────────────────────
@@ -140,6 +173,8 @@ class CandidateResult(BaseModel):
     screening_reason: Optional[str] = None
     graduation_year_info: CandidateGraduationYearInfo = Field(default_factory=CandidateGraduationYearInfo)
     preview_available: bool = False
+    analysis: Optional[EvaluationResult] = None
+    initial_screen: Optional[dict[str, str]] = None
 
 
 class ProcessedCandidateRecord(BaseModel):
@@ -154,6 +189,9 @@ class SessionInfo(BaseModel):
     completed: int = 0
     failed: int = 0
     status: str = "processing"  # processing | done
+    theme_title: str = "通用简历分析"
+    role_title: str = ""
+    filtered: int = 0
 
 
 # ─── API Request/Response Models ──────────────────────────────────────────────
@@ -166,6 +204,7 @@ class ParseJDResponse(BaseModel):
     jd_id: str
     structured: JobDescriptionStructured
     scoring_schema: ScoringSchema
+    summary: str = ""
 
 
 class SavedJobProfile(BaseModel):
@@ -175,6 +214,7 @@ class SavedJobProfile(BaseModel):
     scoring_schema: ScoringSchema
     created_at: str
     updated_at: str
+    summary: str = ""
 
 
 class SavedJobProfileSummary(BaseModel):
@@ -188,6 +228,7 @@ class SaveJobProfileRequest(BaseModel):
     jd_text: str
     structured: JobDescriptionStructured
     scoring_schema: ScoringSchema
+    summary: str = Field(default="", max_length=2500)
 
 
 class SaveJobProfileResponse(BaseModel):
@@ -206,6 +247,7 @@ class StartProcessingResponse(BaseModel):
     session_id: str
     total_files: int
     message: str
+    skipped: list[str] = Field(default_factory=list)
 
 
 # ─── WebSocket Message Types ───────────────────────────────────────────────────
