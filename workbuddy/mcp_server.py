@@ -12,10 +12,10 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
 from .candidate_source import DemoCandidateSource
+from .task_store import lookup, remember
 
 server = FastMCP("简历分析 Agent")
 source = DemoCandidateSource()
-submitted: dict[str, dict[str, str]] = {}
 
 
 def origin() -> str:
@@ -34,6 +34,8 @@ async def request(method: str, path: str, **kwargs) -> dict | list:
             response.raise_for_status()
             return response.json()
     except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 404 and path.startswith("/api/resumes/results/"):
+            raise ValueError("网页服务已找不到该任务。服务重启或结束任务后会清除结果。") from None
         raise ValueError(f"网页服务请求失败（HTTP {exc.response.status_code}）。请确认岗位、主题和网页服务状态。") from None
     except httpx.RequestError:
         raise ValueError("本机简历分析服务暂不可用。请先启动网页测试版。") from None
@@ -92,15 +94,20 @@ async def start_demo_analysis(job_name: Annotated[str, Field(min_length=1, max_l
         "analysis_theme_json": json.dumps(theme, ensure_ascii=False),
     }, files=files)
     session = str(UUID(result["session_id"]))
-    submitted[session] = {f"{row.candidate_id}.docx": row.name for row in records}
+    remember(origin(), session, {f"{row.candidate_id}.docx": row.name for row in records})
     return {"source": "合成数据", "session_id": session, "total": result["total_files"], "status": "processing"}
 
 
 @server.tool(structured_output=True)
 async def get_demo_analysis(session_id: str) -> dict[str, Any]:
-    """查询本连接器提交的任务。完成后返回分数和本机报告链接。"""
-    if session_id not in submitted:
-        raise ValueError("当前连接器没有提交该任务。")
+    """查询本机连接器提交的合成任务。完成后返回分数和本机报告链接。"""
+    try:
+        session_id = str(UUID(session_id.strip()))
+    except ValueError:
+        raise ValueError("任务编号格式有误。") from None
+    names = lookup(origin(), session_id)
+    if names is None:
+        raise ValueError("本机连接器没有该任务的登记记录。旧版提交的任务不包含持久登记。")
     result = await request("GET", f"/api/resumes/results/{session_id}")
     progress = result.get("progress", [])
     ranked = []
@@ -108,7 +115,7 @@ async def get_demo_analysis(session_id: str) -> dict[str, Any]:
         if row["stage"] == "done":
             candidate_id = str(UUID(row["candidate_id"]))
             ranked.append({"file_name": row["file_name"], "score": row["score"],
-                           "name": submitted[session_id].get(row["file_name"], row["file_name"]),
+                           "name": names.get(row["file_name"], row["file_name"]),
                            "report": f"{origin()}/api/resumes/report/{session_id}/{candidate_id}.html"})
     completed = sum(row["stage"] == "done" for row in progress) if progress else result["completed"]
     failed = sum(row["stage"] == "error" for row in progress) if progress else result["failed"]
