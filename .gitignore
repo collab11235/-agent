@@ -18,3 +18,17 @@ ui/.env
 .pytest_cache/
 .mypy_cache/
 .claude/
+
+# Initial Gitee repository exclusions
+bin-debug/
+bin-release/
+[Oo]bj/
+[Bb]in/
+.settings/
+*.swf
+*.air
+*.ipa
+*.apk
+*.pem
+*.key
+*.ppk
