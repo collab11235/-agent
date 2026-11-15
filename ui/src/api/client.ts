@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { AnalysisTheme, JDStructured, SavedJobProfile, SavedJobSummary, ScoringSchema, Stage, WSResultMsg } from '../types'
+import type { AnalysisTheme, BatchCounts, BatchDetail, BatchSummary, JDStructured, SavedJobProfile, SavedJobSummary, ScoringSchema, Stage, WSResultMsg } from '../types'
 
 const BASE = import.meta.env.VITE_API_URL || ''
 
@@ -65,7 +65,7 @@ export async function processResumes(
 
 export async function getResumeResults(sessionId: string) {
   const res = await api.get(`/api/resumes/results/${sessionId}`)
-  return res.data as { status: string; results: WSResultMsg['result'][]; progress?: {
+  return res.data as { status: string; history_saved?: boolean; results: WSResultMsg['result'][]; progress?: {
     candidate_id: string; file_name: string; stage: Stage
   }[] }
 }
@@ -90,4 +90,24 @@ export function getResumePreviewUrl(sessionId: string, candidateId: string) {
 
 export async function closeResumeSession(sessionId: string) {
   await api.delete(`/api/resumes/session/${sessionId}`)
+}
+
+export async function listHistory() {
+  return (await api.get('/api/history')).data as { batches: BatchSummary[]; stats: BatchCounts & { batches: number; total: number } }
+}
+
+export async function getHistoryBatch(id: string) {
+  return (await api.get(`/api/history/${id}`)).data as BatchDetail
+}
+
+export async function updateHistoryBatch(id: string, values: Pick<BatchSummary, 'title' | 'status' | 'note'>) {
+  await api.patch(`/api/history/${id}`, values)
+}
+
+export async function deleteHistoryBatch(id: string) {
+  await api.delete(`/api/history/${id}`)
+}
+
+export function getHistoryReportUrl(id: string, candidateId: string, format: 'html' | 'docx') {
+  return `${BASE}/api/history/${id}/report/${candidateId}.${format}`
 }

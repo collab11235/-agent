@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Loader2, CheckCircle, XCircle, AlertTriangle, FileText } from 'lucide-react'
 import { createWebSocket, getResumeResults } from '../api/client'
+import { formatDuration } from './HistoryDashboard'
 import type { CandidateProgress, Stage, WSMessage, WSResultMsg } from '../types'
 
 interface Props {
   sessionId: string
   totalFiles: number
-  onComplete: (candidates: CandidateProgress[]) => void
+  startedAt: number
+  onComplete: (candidates: CandidateProgress[], saved: boolean) => void
 }
 
 const STAGE_LABEL: Record<Stage, string> = {
@@ -69,9 +71,15 @@ function ScoreBadge({ score }: { score?: number }) {
   )
 }
 
-export const ProgressDashboard: React.FC<Props> = ({ sessionId, totalFiles, onComplete }) => {
+export const ProgressDashboard: React.FC<Props> = ({ sessionId, totalFiles, startedAt, onComplete }) => {
   const [candidates, setCandidates] = useState<Map<string, CandidateProgress>>(new Map())
   const [isDone, setIsDone] = useState(false)
+  const [historySaved, setHistorySaved] = useState(false)
+  const [elapsed, setElapsed] = useState(() => (Date.now() - startedAt) / 1000)
+  useEffect(() => {
+    const timer = window.setInterval(() => setElapsed((Date.now() - startedAt) / 1000), 1000)
+    return () => window.clearInterval(timer)
+  }, [startedAt])
   const [filter, setFilter] = useState<'all' | 'done' | 'processing' | 'error'>('all')
   const wsRef = useRef<WebSocket | null>(null)
   const onCompleteRef = useRef(onComplete)
@@ -90,6 +98,7 @@ export const ProgressDashboard: React.FC<Props> = ({ sessionId, totalFiles, onCo
         if (active && batch.status === 'done') {
           active = false
           setCandidates(new Map(batch.results.map(r => [r.candidate_id, mapResult(r)])))
+          setHistorySaved(Boolean(batch.history_saved))
           setIsDone(true)
           ws.close()
         } else if (active && batch.progress) {
@@ -159,9 +168,9 @@ export const ProgressDashboard: React.FC<Props> = ({ sessionId, totalFiles, onCo
 
   useEffect(() => {
     if (isDone) {
-      onCompleteRef.current(Array.from(candidates.values()))
+      onCompleteRef.current(Array.from(candidates.values()), historySaved)
     }
-  }, [isDone, candidates])
+  }, [isDone, candidates, historySaved])
 
   const all = Array.from(candidates.values())
   const rankedCount = all.filter(c => c.stage === 'done').length
@@ -175,7 +184,7 @@ export const ProgressDashboard: React.FC<Props> = ({ sessionId, totalFiles, onCo
   const progress = totalFiles > 0 ? Math.round((resolvedCount / totalFiles) * 100) : 0
 
   return (
-    <div className="max-w-5xl mx-auto px-4 py-8">
+    <div className="work-page pt-0"><div className="work-card">
       {/* Header */}
       <div className="mb-6 flex items-center justify-between">
         <div>
@@ -191,6 +200,7 @@ export const ProgressDashboard: React.FC<Props> = ({ sessionId, totalFiles, onCo
             已评分 {rankedCount} 份 · 需关注 {issueCount} 份 · 剩余 {Math.max(totalFiles - resolvedCount, 0)} 份
           </p>
         </div>
+        <div className="text-right"><strong className="text-lg tabular-nums">{formatDuration(elapsed)}</strong><p className="work-muted">累计用时</p></div>
       </div>
 
       {/* Progress bar */}
@@ -199,7 +209,8 @@ export const ProgressDashboard: React.FC<Props> = ({ sessionId, totalFiles, onCo
           <span>已完成 {progress}%</span>
           <span>{resolvedCount} / {totalFiles}</span>
         </div>
-        <div className="h-2.5 bg-gray-200 rounded-full overflow-hidden">
+        <div className="h-2.5 bg-gray-200 rounded-full overflow-hidden" role="progressbar"
+          aria-label="批次进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
           <div
             className="h-full bg-gradient-to-r from-brand-500 to-brand-600 rounded-full transition-all duration-500"
             style={{ width: `${progress}%` }}
@@ -301,6 +312,6 @@ export const ProgressDashboard: React.FC<Props> = ({ sessionId, totalFiles, onCo
           </div>
         )}
       </div>
-    </div>
+    </div></div>
   )
 }

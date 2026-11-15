@@ -157,3 +157,27 @@ export interface SavedJobProfile {
 }
 
 export type AppStep = 'jd' | 'upload' | 'processing' | 'results'
+
+export type BatchStatus = 'pending' | 'reviewed' | 'archived'
+export type BatchCounts = { passed: number; scored: number; review: number; filtered: number; other: number }
+export interface BatchSummary {
+  id: string
+  title: string
+  role: string
+  theme: string
+  created_at: string
+  elapsed: number
+  total: number
+  counts: BatchCounts
+  status: BatchStatus
+  note: string
+}
+export interface BatchDetail extends BatchSummary {
+  candidates: WSResultMsg['result'][]
+  configuration: {
+    job_name?: string
+    job_description?: string
+    theme?: AnalysisTheme
+    scoring_schema?: ScoringSchema
+  }
+}

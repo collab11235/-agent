@@ -1,0 +1,91 @@
+"""Completed analysis batches, independent of temporary upload sessions."""
+from datetime import datetime, timezone
+from uuid import UUID
+
+from psycopg.types.json import Jsonb
+
+from models.schemas import CandidateResult, SessionInfo
+from server.storage.configuration import connection
+
+
+def _initialize(conn):
+    if conn.execute("SELECT to_regclass('hopewise_analysis_history')").fetchone()[0]:
+        return
+    conn.execute("SELECT pg_advisory_xact_lock(618510234)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS hopewise_analysis_history (
+        id uuid PRIMARY KEY,
+        created_at timestamptz NOT NULL,
+        details jsonb NOT NULL
+    )""")
+
+
+def save_batch(session: SessionInfo, candidates: list[CandidateResult], configuration: dict, elapsed: float):
+    stats = {key: 0 for key in ("passed", "scored", "review", "filtered", "other")}
+    for candidate in candidates:
+        if candidate.stage == "done":
+            stats["passed" if candidate.score is not None and candidate.score >= 80 else "scored"] += 1
+        else:
+            stats[candidate.stage if candidate.stage in {"review", "filtered"} else "other"] += 1
+    payload = {
+        "title": session.role_title or session.theme_title,
+        "role": session.role_title,
+        "theme": session.theme_title,
+        "status": "pending",
+        "note": "",
+        "elapsed": elapsed,
+        "total": len(candidates),
+        "counts": stats,
+        "configuration": configuration,
+        "candidates": [c.model_dump(mode="json", exclude={"email", "phone", "preview_available"}) for c in candidates],
+    }
+    with connection() as conn:
+        _initialize(conn)
+        conn.execute("""INSERT INTO hopewise_analysis_history (id, created_at, details)
+            VALUES (%s, %s, %s) ON CONFLICT (id) DO NOTHING""",
+                     (UUID(session.session_id), datetime.now(timezone.utc), Jsonb(payload)))
+
+
+def _serialize(row):
+    key, created_at, details = row
+    return {"id": str(key), "created_at": created_at.isoformat(), **details}
+
+
+def list_batches():
+    with connection() as conn:
+        _initialize(conn)
+        total, files, passed, scored, review, filtered, other = conn.execute("""
+            SELECT count(*), coalesce(sum((details->>'total')::int), 0),
+                coalesce(sum((details->'counts'->>'passed')::int), 0),
+                coalesce(sum((details->'counts'->>'scored')::int), 0),
+                coalesce(sum((details->'counts'->>'review')::int), 0),
+                coalesce(sum((details->'counts'->>'filtered')::int), 0),
+                coalesce(sum((details->'counts'->>'other')::int), 0)
+            FROM hopewise_analysis_history
+        """).fetchone()
+        rows = conn.execute("""SELECT id, created_at, details - 'candidates' - 'configuration'
+            FROM hopewise_analysis_history ORDER BY created_at DESC, id DESC""").fetchall()
+    return {"batches": [_serialize(row) for row in rows], "stats": {
+        "batches": total, "total": files, "passed": passed, "scored": scored,
+        "review": review, "filtered": filtered, "other": other,
+    }}
+
+
+def get_batch(key: UUID):
+    with connection() as conn:
+        _initialize(conn)
+        row = conn.execute("SELECT id, created_at, details FROM hopewise_analysis_history WHERE id=%s",
+                           (key,)).fetchone()
+    return _serialize(row) if row else None
+
+
+def update_batch(key: UUID, values: dict):
+    with connection() as conn:
+        _initialize(conn)
+        return conn.execute("UPDATE hopewise_analysis_history SET details=details || %s WHERE id=%s",
+                            (Jsonb(values), key)).rowcount == 1
+
+
+def delete_batch(key: UUID):
+    with connection() as conn:
+        _initialize(conn)
+        return conn.execute("DELETE FROM hopewise_analysis_history WHERE id=%s", (key,)).rowcount == 1

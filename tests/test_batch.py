@@ -101,6 +101,12 @@ def test_batch_ranking_and_exports(tmp_path, monkeypatch):
         assert batch["results"][0]["name"] == "甲"
         assert {r["stage"] for r in batch["results"]} == {"done", "skipped", "error"}
         report_base = f'/api/resumes/report/{sid}/{batch["results"][0]["candidate_id"]}'
+        status_page = client.get(f"/api/resumes/status/{sid}")
+        assert status_page.status_code == 200
+        assert "分析已结束" in status_page.text and "已完成 58 / 60" in status_page.text
+        assert "../report/" + report_base.split("/report/")[1] + ".docx" in status_page.text
+        assert 'http-equiv="refresh"' not in status_page.text
+        assert client.get(f"/api/resumes/status/{uuid4()}").status_code == 404
         html = client.get(report_base + ".html")
         assert html.status_code == 200
         assert "独立交付" in html.text and "你负责哪一步" in html.text

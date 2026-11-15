@@ -41,3 +41,20 @@
 .score-badge {
   @apply inline-flex items-center justify-center w-12 h-12 rounded-full text-white font-bold text-sm;
 }
+
+@layer components {
+  .work-page { @apply max-w-6xl mx-auto px-4 sm:px-6 py-6; }
+  .work-title { @apply text-3xl font-bold tracking-tight text-slate-900; }
+  .work-heading { @apply text-lg font-semibold text-slate-900; }
+  .work-muted { @apply text-sm text-slate-600; }
+  .work-card { @apply min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm; }
+  .work-input { @apply rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 min-w-0; }
+  .work-button { @apply inline-flex items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap; }
+  .work-primary { @apply border-blue-700 bg-blue-700 text-white hover:bg-blue-800; }
+  .work-table { @apply w-full min-w-[30rem] text-left text-sm; }
+  .work-table th { @apply bg-slate-50 text-slate-600; }
+  .work-table th, .work-table td { @apply border-b border-slate-200 px-3 py-2.5 align-top; }
+  .history-ring { @apply grid place-items-center rounded-full relative w-32 h-32 text-center; }
+  .history-ring::before { content: ""; @apply absolute inset-4 bg-white rounded-full; }
+  .history-ring > span { @apply relative text-slate-800 text-sm; }
+}

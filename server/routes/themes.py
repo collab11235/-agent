@@ -1,10 +1,12 @@
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
+import psycopg
 from pydantic import BaseModel, Field
 
 from agents.analysis_theme import PRESETS, THEME_TITLES, build_rubric
 from agents.llm_client import build_chain, invoke_with_retry
+from core.config import get_settings
 from models.schemas import AnalysisTheme, ScoringDimension, ScoringSchema
 from server.storage import configuration
 
@@ -50,7 +52,15 @@ def validate(profile: ThemeProfile) -> None:
 
 @router.get("")
 def list_themes():
-    return [{"id": key, **value} for key, value in profiles().items()]
+    try:
+        data = profiles()
+    except psycopg.OperationalError:
+        raise HTTPException(503, "主题数据库无法连接，请检查 PostgreSQL 服务和 DATABASE_URL。") from None
+    except RuntimeError:
+        if not get_settings().DATABASE_URL:
+            raise HTTPException(503, "主题数据库未配置，请在网页后端设置 DATABASE_URL。") from None
+        raise
+    return [{"id": key, **value} for key, value in data.items()]
 
 
 @router.post("")
@@ -62,7 +72,7 @@ def create_theme(profile: ThemeProfile):
 
 
 @router.post("/generate")
-async def generate_theme(body: ThemeRequest):
+async def generate_theme(body: ThemeRequest, save: bool = True):
     try:
         raw = await invoke_with_retry(build_chain("theme_generation", ThemeProfile), {"description": body.description})
         profile = ThemeProfile.model_validate(raw)
@@ -72,6 +82,8 @@ async def generate_theme(body: ThemeRequest):
         raise HTTPException(422, "生成内容不完整，请补充具体的岗位能力和核验重点后重试。") from None
     except Exception:
         raise HTTPException(502, "模型暂时无法生成主题，请重试。") from None
+    if not save:
+        return {"id": "", **profile.model_dump()}
     from starlette.concurrency import run_in_threadpool
     return await run_in_threadpool(create_theme, profile)
 

@@ -1,4 +1,19 @@
 services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: hopewise
+      POSTGRES_USER: hopewise
+      POSTGRES_PASSWORD: ${HOPEWISE_DB_PASSWORD:?Set HOPEWISE_DB_PASSWORD in .env}
+    volumes:
+      - hopewise_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hopewise -d hopewise"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
   # ── Backend ────────────────────────────────────────────────────────────────
   backend:
     build:
@@ -10,16 +25,20 @@ services:
     environment:
       - CACHE_DIR=/data/cache
       - UPLOAD_DIR=/data/uploads
+      - DATABASE_URL=postgresql://hopewise:${HOPEWISE_DB_PASSWORD}@postgres:5432/hopewise
       - CORS_ORIGINS=http://localhost,http://localhost:80,http://frontend
     volumes:
       - ai_afs_cache:/data/cache
       - ai_afs_uploads:/data/uploads
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/themes', timeout=5)"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 20s
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   # ── Frontend ───────────────────────────────────────────────────────────────
   frontend:
@@ -35,6 +54,7 @@ services:
         condition: service_healthy
 
 volumes:
+  hopewise_postgres:
   ai_afs_cache:
     driver: local
   ai_afs_uploads:

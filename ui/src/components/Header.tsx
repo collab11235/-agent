@@ -1,57 +1,25 @@
-import React from 'react'
+import { FileText } from 'lucide-react'
 
-interface HeaderProps {
-  step: number
-}
-
-const STEPS = [
-  { num: 1, label: '主题与岗位' },
-  { num: 2, label: '上传简历' },
-  { num: 3, label: '处理中' },
-  { num: 4, label: '筛选结果' },
-]
-
-export const Header: React.FC<HeaderProps> = ({ step }) => (
-  <header className="bg-dark-800 shadow-lg border-b border-white/10">
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-      <div className="flex items-center justify-between h-16">
-        {/* Logo + brand */}
-        <div className="flex items-center gap-3">
-          <div>
-            <span className="text-white font-semibold text-lg tracking-tight">简历分析 Agent</span>
-            <p className="text-gray-400 text-xs -mt-0.5">批量简历分析</p>
-          </div>
-        </div>
-
-        {/* Step indicator */}
-        <nav className="hidden md:flex items-center gap-1">
-          {STEPS.map((s, idx) => {
-            const active = step === s.num
-            const done = step > s.num
-            return (
-              <React.Fragment key={s.num}>
-                {idx > 0 && (
-                  <div className={`h-px w-8 ${done ? 'bg-brand-500' : 'bg-white/20'}`} />
-                )}
-                <div className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
-                  active ? 'bg-brand-600 text-white' :
-                  done   ? 'bg-brand-900 text-brand-300' :
-                           'text-gray-500'
-                }`}>
-                  <span className={`w-4 h-4 rounded-full flex items-center justify-center text-xs font-bold ${
-                    active ? 'bg-white text-brand-600' :
-                    done   ? 'bg-brand-400 text-white' :
-                             'bg-white/10 text-gray-400'
-                  }`}>
-                    {done ? '✓' : s.num}
-                  </span>
-                  {s.label}
-                </div>
-              </React.Fragment>
-            )
-          })}
-        </nav>
-      </div>
+export function Header() {
+  return <header className="bg-slate-900 text-white">
+    <div className="mx-auto max-w-6xl px-4 sm:px-6 h-[68px] flex items-center gap-3">
+      <span className="rounded-lg bg-blue-600 p-2"><FileText aria-hidden="true" size={19} /></span>
+      <span className="text-lg font-semibold">简历分析 Agent</span>
     </div>
   </header>
-)
+}
+
+export function WorkSteps({ current }: { current: number }) {
+  return <ol aria-label="分析步骤" className="mt-4 grid grid-cols-3 overflow-hidden rounded-xl border border-slate-200 bg-white">
+    {['配置与上传', '分析进度', '查看结果'].map((label, index) => {
+      const active = current === index
+      const complete = current > index
+      const color = active ? 'bg-blue-50 text-blue-800' : complete ? 'bg-emerald-50 text-emerald-800' : 'text-slate-600'
+      const badge = active ? 'bg-blue-700 text-white' : complete ? 'bg-emerald-100' : 'bg-slate-100'
+      return <li key={label} aria-current={active ? 'step' : undefined}
+        className={'flex justify-center items-center gap-1.5 sm:gap-2 px-1 py-3 text-xs sm:text-sm font-semibold border-r last:border-0 border-slate-200 ' + color}>
+        <span className={'grid place-items-center rounded-full w-6 h-6 ' + badge}>{complete ? '✓' : index + 1}</span>{label}
+      </li>
+    })}
+  </ol>
+}

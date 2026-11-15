@@ -10,6 +10,7 @@ import os
 import tempfile
 import uuid
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 from core.config import get_settings
@@ -17,6 +18,7 @@ from core.logging_config import get_logger
 from models.schemas import CandidateResult, ProcessedCandidateRecord, ResumeStructured, SessionInfo
 from agents.resume_agent import resume_graph, ResumeState
 from server.ws.manager import manager
+from server.storage.history import save_batch
 
 logger = get_logger(__name__)
 settings = get_settings()
@@ -252,11 +254,13 @@ async def run_pipeline(
     scoring_schema_dict: dict[str, Any],
     graduation_filter_dict: dict[str, Any],
     initial_rules: list[dict] | None = None,
+    configuration_snapshot: dict | None = None,
 ) -> None:
     """
     Process all resumes concurrently (up to MAX_CONCURRENCY at once).
     Updates session state and results store. Sends WebSocket completion event.
     """
+    started = monotonic()
     session = _sessions.get(session_id)
     if not session:
         logger.error("session_not_found", session_id=session_id)
@@ -352,6 +356,15 @@ async def run_pipeline(
 
     session.completed = completed
     session.failed = failed
+    if settings.DATABASE_URL:
+        try:
+            await asyncio.to_thread(
+                save_batch, session, get_results(session_id), configuration_snapshot or {},
+                round(monotonic() - started, 2),
+            )
+            session.history_saved = True
+        except Exception as exc:
+            logger.error("history_save_failed", session_id=session_id, error_type=type(exc).__name__)
     session.status = "done"
 
     await manager.send(session_id, {

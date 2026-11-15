@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react'
-import { Header } from './components/Header'
+import { useCallback, useEffect, useState } from 'react'
+import { Header, WorkSteps } from './components/Header'
 import { JobDescriptionForm } from './components/JobDescriptionForm'
 import { ResumeUpload } from './components/ResumeUpload'
 import { ProgressDashboard } from './components/ProgressDashboard'
@@ -7,6 +7,7 @@ import { ResultsTable } from './components/ResultsTable'
 import { ExportButton } from './components/ExportButton'
 import { THEME_NAMES } from './components/ThemeSettings'
 import { ThemeLibrary, type ThemeItem } from './components/ThemeLibrary'
+import { HistoryDashboard } from './components/HistoryDashboard'
 import { api, closeResumeSession, getSavedJob, listSavedJobs } from './api/client'
 import type {
   AppStep,
@@ -27,7 +28,7 @@ const DEFAULT_GRADUATION_FILTER: GraduationYearFilterConfig = {
 
 export default function App() {
   const [step, setStep] = useState<AppStep>('jd')
-  const [tab, setTab] = useState<'resume' | 'job' | 'theme'>('resume')
+  const [tab, setTab] = useState<'resume' | 'job' | 'theme' | 'history'>('resume')
   const [themes, setThemes] = useState<ThemeItem[]>([])
   const [themeId, setThemeId] = useState('general')
   const [saved, setSaved] = useState<SavedJobSummary[]>([])
@@ -44,6 +45,8 @@ export default function App() {
   const [totalFiles, setTotalFiles] = useState(0)
   const [candidates, setCandidates] = useState<CandidateProgress[]>([])
   const [closingSession, setClosingSession] = useState(false)
+  const [startedAt, setStartedAt] = useState(0)
+  const [historySaved, setHistorySaved] = useState(false)
 
   const refreshThemes = useCallback(async () => {
     const items: ThemeItem[] = (await api.get('/api/themes')).data
@@ -80,14 +83,17 @@ export default function App() {
   }
 
   const handleProcessingStarted = (sid: string, total: number, skippedFiles: string[]) => {
+    setStartedAt(Date.now())
+    setHistorySaved(false)
     setSessionId(sid)
     setTotalFiles(total)
     setSkipped(skippedFiles)
     setStep('processing')
   }
 
-  const handleComplete = (finishedCandidates: CandidateProgress[]) => {
+  const handleComplete = (finishedCandidates: CandidateProgress[], savedToHistory: boolean) => {
     setCandidates(finishedCandidates)
+    setHistorySaved(savedToHistory)
     setStep('results')
   }
 
@@ -105,6 +111,7 @@ export default function App() {
 
   const handleNewSearch = async () => {
     const activeSessionId = sessionId
+    if (activeSessionId && !historySaved && !window.confirm('本次结果未保存到历史看板。结束筛选后将无法打开当前报告，仍要开始新一轮？')) return
     setClosingSession(true)
     try {
       if (activeSessionId) {
@@ -118,24 +125,27 @@ export default function App() {
     }
   }
 
-  const stepNum =
-    step === 'jd'         ? 1 :
-    step === 'upload'     ? 2 :
-    step === 'processing' ? 3 : 4
+  const activeStep = step === 'processing' ? 1 : step === 'results' ? 2 : 0
 
   return (
     <div className="min-h-screen flex flex-col bg-gray-50">
-      <Header step={stepNum} />
+      <Header />
       <nav aria-label="工作台" className="border-b bg-white">
-        <div className="max-w-5xl mx-auto flex gap-2 px-4 py-2">
-          {([['resume', '简历'], ['job', '岗位解析'], ['theme', '分析主题']] as const).map(([key, label]) =>
+        <div className="max-w-6xl mx-auto flex flex-wrap gap-4 sm:gap-7 px-4 sm:px-6">
+          {([['resume', '分析工作台'], ['theme', '分析主题'], ['job', '岗位解析'], ['history', '历史看板']] as const).map(([key, label]) =>
             <button key={key} type="button" aria-current={tab === key ? 'page' : undefined}
               disabled={step === 'processing'} onClick={() => setTab(key)}
-              className={`px-4 py-2 rounded-lg text-sm font-medium disabled:opacity-50 ${tab === key ? 'bg-brand-600 text-white' : 'text-gray-700 hover:bg-gray-100'}`}>{label}</button>)}
+              className={`border-b-[3px] py-3 text-sm font-semibold whitespace-nowrap disabled:opacity-50 ${tab === key ? 'border-blue-700 text-blue-800' : 'border-transparent text-slate-600 hover:text-blue-800'}`}>{label}</button>)}
         </div>
       </nav>
 
       <main className="flex-1">
+        {tab === 'resume' && <section className="work-page pb-4">
+          <h1 className="work-title">分析工作台</h1>
+          <p className="work-muted mt-1">选择岗位和主题，上传简历并查看分析结果。</p>
+          <WorkSteps current={activeStep} />
+        </section>}
+        {tab === 'history' && <HistoryDashboard />}
         <div hidden={tab !== 'job'}>
           <JobDescriptionForm
             onParsed={handleJDParsed}
@@ -153,8 +163,12 @@ export default function App() {
           setTab('resume')
         }} />}
         {tab === 'resume' && (step === 'jd' || step === 'upload') && (
-          <section className="max-w-4xl mx-auto px-4 pt-6">
-            <div className="space-y-3 rounded-xl border bg-white p-5">
+          <section className="work-page py-0">
+            <div className="work-card space-y-3">
+              <div className="flex justify-between items-center gap-3"><h2 className="work-heading">本次分析</h2>
+                <button type="button" onClick={() => setTab('job')} className="work-button">管理岗位</button>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-3">
               <label className="block font-semibold">输入或选择岗位描述
                 <select className="mt-1 block w-full rounded-lg border p-2 text-sm"
                   value={savedJobName} disabled={loadingJob}
@@ -178,9 +192,6 @@ export default function App() {
                   {saved.map(job => <option key={job.name} value={job.name}>{job.name}</option>)}
                 </select>
               </label>
-              {loadError && <p role="alert" className="text-sm text-red-700">{loadError}</p>}
-              {jdStructured && <p className="text-sm text-gray-700">{jdStructured.role_title} · {scoringSchema?.dimensions.length} 个评分维度</p>}
-              <button type="button" onClick={() => setTab('job')} className="text-sm font-medium text-brand-700">输入岗位描述或编辑评分标准</button>
               <label className="block font-semibold">本次分析主题
                 <select className="mt-1 block w-full rounded-lg border p-2 text-sm"
                   value={themeId} onChange={e => {
@@ -194,6 +205,10 @@ export default function App() {
                   {themes.map(item => <option key={item.id} value={item.id}>{item.theme.title}</option>)}
                 </select>
               </label>
+              </div>
+              {loadError && <p role="alert" className="text-sm text-red-700">{loadError}</p>}
+              {jdStructured && <p className="work-muted">{savedJobName ? '复用已保存解析 · ' : ''}{jdStructured.role_title} · {scoringSchema?.dimensions.length} 个评分维度</p>}
+              {!jdStructured && <p className="work-muted">选择已保存的岗位，或在「岗位解析」新建后继续。</p>}
             </div>
           </section>
         )}
@@ -215,6 +230,7 @@ export default function App() {
           <ProgressDashboard
             sessionId={sessionId}
             totalFiles={totalFiles}
+            startedAt={startedAt}
             onComplete={handleComplete}
           />
         )}
@@ -223,7 +239,7 @@ export default function App() {
           <div>
             {/* Action bar */}
             <div className="border-b border-gray-200 bg-white shadow-sm">
-              <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between gap-4">
+              <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-4">
                 <div className="text-sm text-gray-600">
                   <span className="font-semibold text-gray-900">
                     {candidates.filter(c => c.stage === 'done').length}
@@ -232,7 +248,8 @@ export default function App() {
                   <span className="font-medium text-brand-600">{jdStructured?.role_title}</span>
                   {' · '}{theme.title || THEME_NAMES[theme.preset]}
                 </div>
-                <div className="flex gap-3">
+                <div className="flex flex-wrap gap-3">
+                  {historySaved && <button className="work-button" onClick={() => setTab('history')}>在看板查看</button>}
                   <button
                     onClick={() => { void handleNewSearch() }}
                     disabled={closingSession}
@@ -249,6 +266,7 @@ export default function App() {
                 </div>
               </div>
             </div>
+            {!historySaved && <p role="status" className="work-page py-2 text-amber-900 text-sm">这批报告暂未写入历史。开始新一轮前，可先下载需要的报告。</p>}
 
             {skipped.length > 0 && <p className="max-w-7xl mx-auto p-4 text-sm text-amber-800">上传时跳过 {skipped.length} 份：{skipped.join('、')}</p>}
             <ResultsTable candidates={candidates} sessionId={sessionId || ''} theme={theme.title || THEME_NAMES[theme.preset]} />

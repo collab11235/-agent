@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from core.config import get_settings
 from core.logging_config import get_logger, setup_logging
-from server.routes import jobs, resumes, themes, export as export_router
+from server.routes import history, jobs, resumes, themes, export as export_router
 from server.ws.manager import manager
 
 setup_logging()
@@ -49,6 +49,7 @@ app.add_middleware(
 # ── REST Routers ──────────────────────────────────────────────────────────────
 app.include_router(jobs.router)
 app.include_router(themes.router)
+app.include_router(history.router)
 app.include_router(resumes.router)
 app.include_router(export_router.router)
 

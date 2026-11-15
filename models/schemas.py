@@ -192,6 +192,7 @@ class SessionInfo(BaseModel):
     theme_title: str = "通用简历分析"
     role_title: str = ""
     filtered: int = 0
+    history_saved: bool = False
 
 
 # ─── API Request/Response Models ──────────────────────────────────────────────

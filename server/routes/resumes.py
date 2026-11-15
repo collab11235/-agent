@@ -7,7 +7,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+from html import escape
 from pathlib import Path
+from uuid import UUID
 
 import json as _json
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
@@ -175,6 +177,15 @@ async def process_resumes(
             scoring_schema_dict,
             graduation_filter_dict,
             [rule.model_dump() for rule in rules],
+            {
+                "job_name": saved_job_name or jd_structured.role_title,
+                "job_description": jd_text,
+                "job": jd_dict,
+                "theme": theme.model_dump(),
+                "scoring_schema": scoring_schema_dict,
+                "graduation_filter": graduation_filter_dict,
+                "initial_rules": [rule.model_dump() for rule in rules],
+            },
         )
     )
 
@@ -212,8 +223,50 @@ async def get_session_results(session_id: str):
         "total": session.total_files,
         "completed": session.completed,
         "failed": session.failed,
+        "history_saved": session.history_saved,
         "results": [r.model_dump() for r in results],
     }
+
+
+@router.get("/status/{session_id}", response_class=HTMLResponse)
+async def analysis_status(session_id: UUID):
+    key = str(session_id)
+    session = get_session(key)
+    if not session:
+        raise HTTPException(status_code=404, detail="该分析记录已过期或不存在。")
+    processing = session.status == "processing"
+    refresh = '<meta http-equiv="refresh" content="3">' if processing else ""
+    label = "分析进行中" if processing else "分析已结束"
+    entries = []
+    if processing:
+        stages = {"queued": "排队", "parsing": "解析文件", "initial_screen": "初筛",
+                  "extracting": "提取信息", "screening": "核对条件", "evaluating": "评分与生成报告"}
+        entries.extend(
+            f"<li>{escape(row['file_name'])} · {stages[row['stage']]}</li>"
+            for row in get_progress(key) if row["stage"] in stages
+        )
+    for candidate in get_results(key):
+        if candidate.stage == "done" and candidate.analysis and candidate.analysis.report:
+            base = f"../report/{key}/{UUID(candidate.candidate_id)}"
+            name = escape(candidate.name or candidate.file_name)
+            entries.append(
+                f'<li>{name} · {candidate.score}/100 · '
+                f'<a href="{base}.html">查看完整报告</a> · <a href="{base}.docx">下载 Word</a></li>'
+            )
+        elif candidate.stage in {"error", "review", "filtered", "skipped"}:
+            status = {"error": "失败", "review": "待复核", "filtered": "初筛结束", "skipped": "已跳过"}
+            entries.append(f"<li>{escape(candidate.file_name)} · {status[candidate.stage]}</li>")
+    return HTMLResponse(
+        f'<!doctype html><html lang="zh-CN"><meta charset="utf-8">{refresh}'
+        f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>{label}</title>'
+        '<style>body{font:1rem/1.7 system-ui;max-width:48rem;margin:3rem auto;padding:0 1.2rem}'
+        'li{margin:.6rem 0}</style>'
+        f'<main><h1>{label}</h1><p>已完成 {session.completed} / {session.total_files} 份，失败 {session.failed} 份。</p>'
+        f'<ul>{"".join(entries)}</ul></main></html>',
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                 "X-Content-Type-Options": "nosniff",
+                 "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"},
+    )
 
 
 @router.get("/report/{session_id}/{candidate_id}.{format}")

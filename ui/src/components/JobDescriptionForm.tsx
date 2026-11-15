@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { AxiosError } from 'axios'
-import { Briefcase, ChevronRight, Loader2, Plus, Trash2 } from 'lucide-react'
+import { ChevronRight, Loader2, Plus, Trash2 } from 'lucide-react'
 import { deleteSavedJob, getSavedJob, listSavedJobs, parseJD, previewJD, saveJobProfile } from '../api/client'
 import type {
   GraduationYearFilterConfig,
@@ -36,13 +36,14 @@ const SUGGESTED_YEARS = Array.from({ length: 6 }, (_, idx) => CURRENT_YEAR - 1 +
 
 export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed, onInvalidate }) => {
   const [jdText, setJdText] = useState('')
+  const [search, setSearch] = useState('')
+  const [editorOpen, setEditorOpen] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [preview, setPreview] = useState<JDStructured | null>(null)
   const [savedJobs, setSavedJobs] = useState<SavedJobSummary[]>([])
   const [loadingSavedJobs, setLoadingSavedJobs] = useState(true)
   const [savedJobsError, setSavedJobsError] = useState<string | null>(null)
-  const [selectedSavedJob, setSelectedSavedJob] = useState('')
   const [editingSavedJob, setEditingSavedJob] = useState('')
   const [savedText, setSavedText] = useState('')
   const [loadingSavedJob, setLoadingSavedJob] = useState(false)
@@ -102,6 +103,7 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed, onInv
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!jdText.trim()) return
+    if (preview) { setSaveSuccess('岗位原文未变化，继续使用当前解析。'); return }
     setLoading(true)
     onInvalidate()
     setError(null)
@@ -125,8 +127,7 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed, onInv
     }
   }
 
-  const handleLoadSavedJob = async (name: string) => {
-    setSelectedSavedJob(name)
+  const handleLoadSavedJob = async (name: string, useImmediately = false) => {
     setEditingSavedJob('')
     setSavedText('')
     if (!name) return
@@ -137,10 +138,11 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed, onInv
       const job = await getSavedJob(name)
       applyParsedJD(job.jd_text, job.structured, job.scoring_schema, job.summary, job.name)
       setQuick(null)
-      setSelectedSavedJob(job.name)
       setEditingSavedJob(job.name)
       setSavedText(job.jd_text)
       setSaveName(job.name)
+      setEditorOpen(!useImmediately)
+      if (useImmediately) onProceed(job.scoring_schema, DEFAULT_GRADUATION_FILTER)
     } catch (err: unknown) {
       const msg = '加载岗位失败，请重试。'
       setSavedJobsError(msg)
@@ -149,18 +151,34 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed, onInv
     }
   }
 
-  const removeSavedJob = async () => {
-    if (!selectedSavedJob || !window.confirm(`删除「${selectedSavedJob}」？`)) return
+  const removeSavedJob = async (name: string) => {
+    if (!window.confirm(`删除「${name}」？历史批次仍保留原岗位配置。`)) return
     try {
-      await deleteSavedJob(selectedSavedJob)
-      setSelectedSavedJob('')
-      setEditingSavedJob('')
-      setSavedText('')
-      if (preview) onParsed(jdText, preview, { dimensions: dims })
+      await deleteSavedJob(name)
+      if (editingSavedJob === name) {
+        setEditingSavedJob('')
+        setSavedText('')
+        if (preview) onParsed(jdText, preview, { dimensions: dims })
+      }
       await refreshSavedJobs()
     } catch {
       setSavedJobsError('删除岗位失败，请重试。')
     }
+  }
+
+  function startNewJob() {
+    setEditorOpen(true)
+    setEditingSavedJob('')
+    setSavedText('')
+    setJdText('')
+    setDims([])
+    setPreview(null)
+    setQuick(null)
+    setSaveName('')
+    setSummary('')
+    setError(null)
+    setSaveError(null)
+    setSaveSuccess(null)
   }
 
   async function handleQuickPreview() {
@@ -221,7 +239,6 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed, onInv
         summary,
       }, editingSavedJob && editingSavedJob === saveName.trim() ? editingSavedJob : undefined)
       setSaveSuccess(`已保存「${job.name}」，下次可直接加载。`)
-      setSelectedSavedJob(job.name)
       setEditingSavedJob(job.name)
       setSavedText(job.jd_text)
       onParsed(job.jd_text, job.structured, job.scoring_schema, job.name)
@@ -270,66 +287,36 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed, onInv
   }
 
   return (
-    <div className="max-w-4xl mx-auto px-4 py-10">
-      <div className="text-center mb-8">
-        <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-brand-600 mb-4">
-          <Briefcase className="w-7 h-7 text-white" />
-        </div>
-        <h1 className="text-3xl font-bold text-gray-900">输入岗位描述</h1>
-        <p className="text-gray-500 mt-2">
-          系统会提取岗位要求并生成评分标准。你可以先调整标准，再上传简历。
-        </p>
+    <div className="work-page space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div><h1 className="work-title">岗位解析</h1><p className="work-muted mt-1">解析并保存岗位配置。选已保存的岗位可直接复用。</p></div>
+        <button type="button" className="work-button work-primary" onClick={startNewJob} disabled={loading || loadingSavedJob}>新建岗位</button>
       </div>
-
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <div className="flex-1">
-              <label className="block text-xs font-semibold uppercase tracking-wider text-gray-500 mb-2">
-                已保存的岗位
-              </label>
-              <select
-                value={selectedSavedJob}
-                onChange={e => { void handleLoadSavedJob(e.target.value) }}
-                disabled={loadingSavedJobs || loadingSavedJob || loading || quickLoading}
-                className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-              >
-                <option value="">请选择已保存的岗位…</option>
-                {savedJobs.map(job => (
-                  <option key={job.name} value={job.name}>
-                    {job.name} · {job.role_title}
-                  </option>
-                ))}
-              </select>
+      <div className="flex gap-2">
+        <input type="search" className="work-input flex-1" aria-label="搜索岗位" placeholder="搜索岗位名称" value={search} onChange={e => setSearch(e.target.value)} />
+        <button type="button" className="work-button" onClick={() => { void refreshSavedJobs() }}>刷新</button>
+      </div>
+      {savedJobsError && <p role="alert" className="text-sm text-red-700">{savedJobsError}</p>}
+      {loadingSavedJobs && <p className="work-muted">正在读取已保存岗位…</p>}
+      <div className="grid gap-4 sm:grid-cols-2">
+        {savedJobs.filter(item => (item.name + item.role_title).toLowerCase().includes(search.trim().toLowerCase())).map(item =>
+          <article className="work-card space-y-2" key={item.name}>
+            <div className="flex items-start justify-between gap-2"><h2 className="work-heading">{item.name}</h2><span className="text-xs font-medium rounded-full bg-emerald-50 text-emerald-800 px-2 py-1 shrink-0">已保存解析</span></div>
+            <p className="work-muted">{item.role_title}</p>
+            <div className="flex gap-2 flex-wrap">
+              <button className="work-button work-primary" disabled={loading || loadingSavedJob} onClick={() => void handleLoadSavedJob(item.name, true)}>使用岗位</button>
+              <button className="work-button" disabled={loading || loadingSavedJob} onClick={() => void handleLoadSavedJob(item.name)}>查看与编辑</button>
+              <button className="work-button text-red-700" disabled={loading || loadingSavedJob} onClick={() => void removeSavedJob(item.name)}>删除</button>
             </div>
-            <button
-              type="button"
-              onClick={() => { void removeSavedJob() }}
-              disabled={!selectedSavedJob || loadingSavedJobs || loadingSavedJob}
-              className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl border border-gray-200 bg-white text-sm font-semibold text-gray-700 hover:border-brand-300 hover:text-brand-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-            >
-              {loadingSavedJob ? (
-                <><Loader2 className="w-4 h-4 animate-spin" /> 正在加载…</>
-              ) : (
-                <>删除岗位</>
-              )}
-            </button>
-          </div>
-          <div className="mt-2 flex items-center justify-between gap-3 text-xs text-gray-500">
-            <span>{loadingSavedJobs ? '正在加载岗位…' : `已有 ${savedJobs.length} 个岗位`}</span>
-            <button
-              type="button"
-              onClick={() => { void refreshSavedJobs() }}
-              className="font-medium text-brand-600 hover:text-brand-700"
-            >
-              刷新
-            </button>
-          </div>
-          {savedJobsError && (
-            <p className="mt-2 text-xs text-red-600">{savedJobsError}</p>
-          )}
+          </article>)}
+      </div>
+      {!loadingSavedJobs && !savedJobs.some(item => (item.name + item.role_title).toLowerCase().includes(search.trim().toLowerCase())) &&
+        <p className="work-muted">没有符合条件的岗位。</p>}
+      {editorOpen && <div>
+      <form onSubmit={handleSubmit} className="work-card space-y-4">
+        <div className="flex items-center justify-between gap-3"><h2 className="work-heading">{editingSavedJob ? '编辑岗位' : '新建岗位'}</h2>
+          <button type="button" className="work-button" onClick={() => setEditorOpen(false)} disabled={loading}>收起编辑</button>
         </div>
-
         <textarea
           value={jdText}
           disabled={loading || loadingSavedJob || quickLoading}
@@ -340,7 +327,8 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed, onInv
             onInvalidate()
           }}
           placeholder="在此粘贴完整的岗位描述…"
-          rows={16}
+          aria-label="岗位描述"
+          rows={6}
           className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-800 placeholder-gray-400 shadow-sm focus:outline-none focus:ring-2 focus:ring-brand-500 resize-y font-mono"
         />
 
@@ -675,6 +663,7 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed, onInv
           </div>
         </div>
       )}
+      </div>}
     </div>
   )
 }
