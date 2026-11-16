@@ -21,6 +21,7 @@ from pydantic import ValidationError
 from core.config import get_settings
 from core.logging_config import get_logger
 from core.model_settings import get_model_config
+from agents.match_summary import summarize_match
 from models.schemas import EvaluationResult, JobDescriptionStructured, ResumeAssessment, ScoringSchema
 from agents.interview_review import (
     common_questions, locate_evidence, prioritize_questions, required_items, verify_requirements,
@@ -165,7 +166,11 @@ async def evaluate_node(state: ResumeState) -> dict[str, Any]:
     text_hash = hashlib.sha256(resume_text.encode()).hexdigest()
     job = state["jd_structured"]
     rubric = ScoringSchema.model_validate(state["scoring_schema"])
-    items = required_items(JobDescriptionStructured.model_validate(job), job.get("review_requirements", []))
+    hard_gates = job.get("hard_gates", [])
+    items = list(dict.fromkeys([
+        *hard_gates,
+        *required_items(JobDescriptionStructured.model_validate(job), job.get("review_requirements", [])),
+    ]))
     rubric_json = rubric.model_dump_json()
     focus = {key: job[key] for key in ("interview_focus", "round_focus") if job.get(key)}
     job_json = json.dumps({key: value for key, value in job.items()
@@ -191,7 +196,7 @@ async def evaluate_node(state: ResumeState) -> dict[str, Any]:
             raise ValueError("分析报告缺失")
 
         parts = state["source_parts"]
-        checks = verify_requirements(items, assessment.required_checks, parts)
+        checks = verify_requirements(items, assessment.required_checks, parts, set(hard_gates))
         scores = []
         for row in validate_dimensions(rubric, assessment):
             if match_evidence(row.evidence, resume_text):
@@ -200,6 +205,7 @@ async def evaluate_node(state: ResumeState) -> dict[str, Any]:
                 scores.append(row.model_copy(update={
                     "score": 0, "evidence": "", "location": None,
                     "reason": "简历中缺少可核对的直接证据，建议面试核实。",
+                    "gap": "简历未给出该维度的直接证据。",
                 }))
 
         report = grounded_report(assessment.report.model_dump(), resume_text)
@@ -207,14 +213,22 @@ async def evaluate_node(state: ResumeState) -> dict[str, Any]:
             item.location = locate_evidence(item.evidence, parts)
         report.observations = report.observations[:3]
         report.questions = prioritize_questions(report.questions, checks)
+        projects = {}
+        for item in report.project_matches:
+            location = locate_evidence(item.evidence, parts)
+            if location and item.title.strip():
+                projects.setdefault(item.title.strip(), item.model_copy(update={"location": location}))
+        report.project_matches = list(projects.values())
         score_map = {row.name: row.reason for row in scores}
         priority_dimensions = sorted(rubric.dimensions, key=lambda dim: -dim.max_points)[:3]
-        needs_review = any(check.status != "supported" for check in checks)
+        match = summarize_match(rubric, scores, checks)
+        needs_review = match.verdict in {"gate_conflict", "needs_review"}
         evaluation = EvaluationResult(
-            fit_score=None if needs_review else sum(row.score for row in scores),
+            fit_score=None if needs_review else match.evidence_score,
             explanation=[score_map[dim.name] for dim in priority_dimensions],
             dimensions=scores, rubric=rubric.dimensions, report=report,
             required_checks=checks, common_questions=common_questions(items),
+            match_summary=match,
         )
         if not cached and state.get("file_hash"):
             _eval_cache[cache_key] = assessment.model_dump()
@@ -225,7 +239,7 @@ async def evaluate_node(state: ResumeState) -> dict[str, Any]:
             "evaluation": evaluation.model_dump(),
             "stage": "review" if needs_review else "done",
             "screening_outcome": "review" if needs_review else "ranked",
-            "screening_reason": "岗位必备项需要人工核验。" if needs_review else None,
+            "screening_reason": match.reason if needs_review else None,
             "error": None,
         }
     except ValidationError as exc:

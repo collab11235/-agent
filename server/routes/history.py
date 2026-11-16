@@ -85,9 +85,12 @@ def read_batch(key: UUID):
     row = _access(history.get_batch, key)
     if row is None:
         raise HTTPException(404, "找不到该分析批次。")
-    candidates = sorted(row["candidates"], key=lambda candidate: (
-        candidate.get("score") is None, -(candidate.get("score") or 0),
-    ))
+    def order(candidate):
+        score = candidate.get("score")
+        match = (candidate.get("analysis") or {}).get("match_summary") or {}
+        return score is None, -(match.get("evidence_score", score) or 0)
+
+    candidates = sorted(row["candidates"], key=order)
     return {**row, "candidates": candidates}
 
 

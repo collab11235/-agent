@@ -98,8 +98,11 @@ def test_grouped_report_keeps_distinct_checks_and_shows_first_and_follow_up_ques
     assert html.count('<p class="first-question">') == 3
     assert html.index("怎样验证恢复成功？") < html.index("查看核验依据与补充材料")
     assert "/resume/sample#page=2" in html
+    assert html.index("候选人总结") < html.index("面试提问与追问")
+    assert 'class="overview-card highlight"' in html and 'class="overview-card gap"' in html
     for rendered in (html, word, text):
-        assert rendered.index("候选人亮点与差距") < rendered.index("面试提问与追问")
+        if rendered != html:
+            assert rendered.index("候选人亮点与差距") < rendered.index("面试提问与追问")
         assert rendered.count("怎样验证恢复成功？") == 1
         assert "怎样验证恢复成功?" not in rendered
         for expected in ("候选人专属", "同岗通用", "为什么选择异地切换？", "你独立负责哪个环节？",
@@ -127,3 +130,45 @@ def test_prioritizing_jd_gaps_keeps_project_and_theme_questions():
     assert fallback.requirement == checks[0].requirement
     assert fallback.candidate_preparation
     assert len(fallback.follow_ups) == 2
+
+
+@pytest.mark.parametrize(("verdict", "status", "label", "score"), [
+    ("needs_review", "missing", "需核实", 64),
+    ("gate_conflict", "conflict", "不符合岗位门槛", 0),
+])
+def test_match_report_keeps_evidence_score_and_real_project_details_when_formal_score_is_deferred(
+    verdict, status, label, score,
+):
+    candidate = CandidateResult(candidate_id="demo", file_name="sample.pdf", analysis={
+        "fit_score": None, "explanation": [],
+        "match_summary": {"evidence_score": score, "covered_points": 80, "verdict": verdict, "reason": "须由招聘方确认"},
+        "required_checks": [{"requirement": "值班要求", "hard_gate": True, "status": status, "reason": "先核验值班安排"}],
+        "rubric": [{"name": "delivery", "label": "交付能力", "description": "独立维护生产服务", "max_points": 80,
+                    "anchors": ["高分需要独立交付和运行验证"]}],
+        "dimensions": [{"name": "delivery", "score": score, "reason": "可核对自动化脚本", "gap": "没有上线后指标",
+                        "evidence": "负责部署脚本", "location": {"label": "第 2 页", "page": 2}}],
+        "report": {"summary": "具备仓储自动化经验\n个人负责 <监控脚本>\n上线规模未披露", "observations": [{"label": "亮点", "finding": "有自动化落地经验"}],
+                   "questions": [{"target": "值班需求", "question": "可以承担怎样的值班安排？"}],
+                   "project_matches": [{"title": "仓储 <自动化>", "relation": "transferable", "relevance": "部署流程可迁移",
+                                        "contribution": "本人编写部署脚本", "outcome": "交付自动化脚本和运行手册",
+                                        "gap": "暂缺独立维护记录", "requirements": ["生产服务维护"], "evidence": "负责部署脚本",
+                                        "location": {"label": "第 2 页", "page": 2}}]},
+    })
+    html = html_report(candidate, "独立交付", preview_url="/resume/sample")
+    word = "\n".join(p.text for p in Document(BytesIO(word_report(candidate, "独立交付"))).paragraphs)
+    assert f"<strong>{score}<small> / 100</small></strong>" in html
+    assert f"简历证据分 {score} / 100" in word
+    assert "仓储 &lt;自动化&gt;" in html
+    assert "仓储 <自动化>" in word
+    assert "/resume/sample#page=2" in html
+    for rendered in (html, word):
+        for expected in (label, "证据覆盖权重：80 / 100", "须由招聘方确认", "主要亮点", "优先核验", "先核验值班安排",
+                         "首要面试问题", "可以承担怎样的值班安排？", "独立维护生产服务", "可核对自动化脚本", "尚缺证据", "没有上线后指标",
+                         "高分需要独立交付和运行验证", "经验可迁移", "生产服务维护", "暂缺独立维护记录", "负责部署脚本"):
+            assert expected in rendered
+        assert "评分暂缓" not in rendered
+    assert '<p>具备仓储自动化经验</p><p>个人负责 &lt;监控脚本&gt;</p><p>上线规模未披露</p>' in html
+    assert "本人编写部署脚本" in html and "交付自动化脚本和运行手册" in html
+    headings = ["候选人总结", "过往项目与岗位对照", "岗位要求与评分依据", "面试提问与追问", "岗位必备项"]
+    assert sorted(headings, key=lambda heading: html.index(f"<h2>{heading}</h2>")) == headings
+    assert word.index("岗位要求与评分依据") < word.index("过往项目与岗位对照") < word.index("面试提问与追问")

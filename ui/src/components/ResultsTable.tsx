@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react'
 import { Search, ChevronDown, ChevronUp, AlertTriangle, CheckCircle, XCircle, Eye } from 'lucide-react'
-import type { CandidateProgress } from '../types'
+import type { CandidateProgress, MatchVerdict } from '../types'
 import { getAnalysisReportUrl, getResumePreviewUrl } from '../api/client'
-import { CandidateBrief } from './CandidateBrief'
+import { CandidateBrief, matchVerdictLabels } from './CandidateBrief'
 import { CandidateReviewDialog } from './CandidateReviewDialog'
 
 interface Props {
@@ -25,7 +25,14 @@ function ScoreBadge({ score }: { score?: number }) {
   )
 }
 
-function StatusBadge({ stage }: { stage: string }) {
+function StatusBadge({ stage, verdict }: { stage: string; verdict?: MatchVerdict }) {
+  if (verdict && (stage === 'done' || stage === 'review')) {
+    const attention = verdict === 'gate_conflict' || verdict === 'needs_review' || verdict === 'low'
+    return <span className={`flex items-center gap-1 text-xs font-medium ${attention ? 'text-amber-800' : 'text-emerald-700'}`}>
+      {attention ? <AlertTriangle className="h-3.5 w-3.5" /> : <CheckCircle className="h-3.5 w-3.5" />}
+      {matchVerdictLabels[verdict]}
+    </span>
+  }
   if (stage === 'done') return (
     <span className="flex items-center gap-1 text-xs text-emerald-600 font-medium">
       <CheckCircle className="w-3.5 h-3.5" /> 已评分
@@ -80,10 +87,11 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, historySa
     }
     list.sort((a, b) => {
       if (sortKey === 'score') {
-        if (a.score == null) return b.score == null ? 0 : 1
-        if (b.score == null) return -1
-        const sa = a.score, sb = b.score
-        return sortDir === 'desc' ? sb - sa : sa - sb
+        const aScore = a.analysis?.match_summary?.evidence_score ?? a.score
+        const bScore = b.analysis?.match_summary?.evidence_score ?? b.score
+        if (aScore == null) return bScore == null ? 0 : 1
+        if (bScore == null) return -1
+        return sortDir === 'desc' ? bScore - aScore : aScore - bScore
       }
       const na = (a.name || a.fileName).toLowerCase()
       const nb = (b.name || b.fileName).toLowerCase()
@@ -189,7 +197,7 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, historySa
                   className="px-4 py-3 text-xs font-semibold text-gray-300 uppercase tracking-wider cursor-pointer select-none text-center"
                   onClick={() => toggleSort('score')}
                 >
-                  <span className="flex items-center justify-center gap-1">分数 <SortIcon k="score" /></span>
+                  <span className="flex items-center justify-center gap-1">简历证据分 <SortIcon k="score" /></span>
                 </th>
                 <th className="px-4 py-3 text-xs font-semibold text-gray-300 uppercase tracking-wider">状态</th>
                 <th className="px-4 py-3 text-xs font-semibold text-gray-300 uppercase tracking-wider hidden lg:table-cell">评分理由</th>
@@ -202,7 +210,7 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, historySa
                     className={`hover:bg-gray-50 cursor-pointer transition-colors ${expandedId === c.candidateId ? 'bg-brand-50/40' : ''}`}
                     onClick={() => setExpandedId(expandedId === c.candidateId ? null : c.candidateId)}
                   >
-                    <td className="px-4 py-3 text-gray-400 font-mono text-xs">{c.score == null ? '—' : idx + 1}</td>
+                    <td className="px-4 py-3 text-gray-400 font-mono text-xs">{(c.analysis?.match_summary?.evidence_score ?? c.score) == null ? '—' : idx + 1}</td>
                     <td className="px-4 py-3">
                       <button
                         type="button" aria-expanded={expandedId === c.candidateId}
@@ -222,10 +230,11 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, historySa
                       <div className="text-gray-400 text-xs">{c.phone || '—'}</div>
                     </td>
                     <td className="px-4 py-3 text-center">
-                      <ScoreBadge score={c.score} />
+                      <ScoreBadge score={c.analysis?.match_summary?.evidence_score ?? c.score} />
+                      {!c.analysis?.match_summary && c.score != null && <span className="mt-1 block text-xs text-slate-500">旧版评分</span>}
                     </td>
                     <td className="px-4 py-3">
-                      <StatusBadge stage={c.stage} />
+                      <StatusBadge stage={c.stage} verdict={c.analysis?.match_summary?.verdict} />
                     </td>
                     <td className="px-4 py-3 hidden lg:table-cell max-w-xs">
                       {c.explanation?.length ? (

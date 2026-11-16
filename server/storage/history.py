@@ -27,7 +27,9 @@ def save_batch(session: SessionInfo, candidates: list[CandidateResult], configur
     stats = {key: 0 for key in ("passed", "scored", "review", "filtered", "other")}
     for candidate in candidates:
         if candidate.stage == "done":
-            stats["passed" if candidate.score is not None and candidate.score >= 80 else "scored"] += 1
+            match = candidate.analysis.match_summary if candidate.analysis else None
+            priority = match.verdict == "strong" if match else candidate.score is not None and candidate.score >= 80
+            stats["passed" if priority else "scored"] += 1
         else:
             stats[candidate.stage if candidate.stage in {"review", "filtered"} else "other"] += 1
     payload = {

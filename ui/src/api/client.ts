@@ -31,6 +31,7 @@ export async function saveJobProfile(payload: {
   scoring_schema: ScoringSchema
   summary?: string
   interview_focus?: string
+  hard_gates?: string[]
   initial_rules?: ScreeningRule[] | null
 }, existingName?: string) {
   const res = existingName ? await api.put(`/api/jobs/saved/${encodeURIComponent(existingName)}`, payload) :
@@ -49,12 +50,14 @@ export async function processResumes(
   savedJobName?: string,
   interviewFocus?: string,
   roundFocus?: string,
+  hardGates?: string[],
 ) {
   const form = new FormData()
   form.append('jd_text', jdText)
   if (scoringSchema) form.append('scoring_schema_json', JSON.stringify(scoringSchema))
   if (interviewFocus !== undefined) form.append('interview_focus', interviewFocus)
   if (roundFocus) form.append('round_focus', roundFocus)
+  if (hardGates !== undefined) form.append('hard_gates_json', JSON.stringify(hardGates))
   if (savedJobName) form.append('saved_job_name', savedJobName)
   files.forEach(f => form.append('files', f))
   const res = await api.post('/api/resumes/process', form, {

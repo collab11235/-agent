@@ -1,7 +1,9 @@
-"""POST /api/jobs/parse — Step 1: Parse a job description (cached)."""
+"""Single and batch job-description parsing, plus saved job profiles."""
+import asyncio
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
 from models.schemas import (
     GetSavedJobResponse,
     ListSavedJobsResponse,
@@ -18,12 +20,28 @@ from agents.analysis_theme import build_rubric
 from models.schemas import AnalysisTheme
 from core.logging_config import get_logger
 from core.config import get_settings
+from core.model_settings import ModelSettingsError, get_model_config, use_model_config
 from server.storage.saved_jobs import SavedJobConflictError, SavedJobStore
 from server.storage import configuration
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 saved_job_store = SavedJobStore(get_settings().SAVED_JOBS_FILE)
+MAX_JD_LENGTH = 20_000
+
+
+class BatchJDRequest(BaseModel):
+    jobs: list[ParseJDRequest] = Field(min_length=1, max_length=10)
+
+
+class BatchJDItem(BaseModel):
+    index: int
+    result: ParseJDResponse | None = None
+    error: str | None = None
+
+
+class BatchJDResponse(BaseModel):
+    results: list[BatchJDItem]
 
 
 def lookup_job(name: str) -> SavedJobProfile | None:
@@ -40,22 +58,61 @@ def preview_job(body: ParseJDRequest):
     return preview_jd(body.jd_text)
 
 
-@router.post("/parse", response_model=ParseJDResponse)
-async def parse_jd(body: ParseJDRequest):
-    if not body.jd_text.strip():
+async def _parse_response(text: str) -> ParseJDResponse:
+    text = text.strip()
+    if not text:
         raise HTTPException(status_code=400, detail="请输入岗位描述。")
+    if len(text) > MAX_JD_LENGTH:
+        raise HTTPException(status_code=422, detail="单个岗位描述最多 20,000 字符。")
 
     try:
-        jd_id, structured, scoring_schema = await parse_job_description(body.jd_text)
+        async with asyncio.timeout(180):
+            jd_id, structured, scoring_schema = await parse_job_description(text)
+        build_rubric(scoring_schema, AnalysisTheme())
         summary = "；".join(filter(None, [
             structured.role_title,
             "必备：" + "、".join(structured.required_skills) if structured.required_skills else "",
             "职责：" + "；".join(structured.responsibilities) if structured.responsibilities else "",
         ]))
         return ParseJDResponse(jd_id=jd_id, structured=structured, scoring_schema=scoring_schema, summary=summary[:2500])
-    except Exception as e:
-        logger.error("parse_jd_error", error=str(e))
-        raise HTTPException(status_code=500, detail="岗位解析失败，请重试。")
+    except TimeoutError:
+        raise HTTPException(504, "岗位解析超时，已保留原文。请稍后重试或检查模型服务。") from None
+    except ModelSettingsError as exc:
+        raise HTTPException(503, str(exc)) from None
+    except Exception as exc:
+        logger.warning("parse_jd_error", error_type=type(exc).__name__)
+        raise HTTPException(502, "模型未能完成岗位解析，请检查设置中的模型连接后重试。") from None
+
+
+@router.post("/parse", response_model=ParseJDResponse)
+async def parse_jd(body: ParseJDRequest):
+    return await _parse_response(body.jd_text)
+
+
+@router.post("/parse/batch", response_model=BatchJDResponse)
+async def parse_jobs_batch(body: BatchJDRequest):
+    limit = asyncio.Semaphore(max(1, min(3, get_settings().MAX_CONCURRENCY)))
+    try:
+        config = get_model_config()
+    except ModelSettingsError as exc:
+        raise HTTPException(503, str(exc)) from None
+
+    async def parse_one(text: str):
+        async with limit:
+            try:
+                return await _parse_response(text), None
+            except HTTPException as exc:
+                return None, str(exc.detail)
+
+    inputs = [item.jd_text.strip() for item in body.jobs]
+    unique = list(dict.fromkeys(inputs))
+    with use_model_config(config):
+        parsed = await asyncio.gather(*(parse_one(text) for text in unique))
+    by_text = dict(zip(unique, parsed))
+    return BatchJDResponse(results=[
+        BatchJDItem(index=index, result=by_text[text][0], error=by_text[text][1])
+        for index, text in enumerate(inputs)
+    ])
 
 
 @router.get("/saved", response_model=ListSavedJobsResponse)
@@ -103,6 +160,7 @@ def save_job_profile(body: SaveJobProfileRequest):
             scoring_schema=body.scoring_schema,
             summary=body.summary,
             interview_focus=body.interview_focus.strip(),
+            hard_gates=body.hard_gates,
         )
         return SaveJobProfileResponse(job=job)
     except SavedJobConflictError as e:
@@ -122,6 +180,8 @@ def store_job(body: SaveJobProfileRequest, *, create: bool, prior: SavedJobProfi
     payload["interview_focus"] = body.interview_focus.strip()
     if prior is not None:
         payload["initial_rules"] = prior.initial_rules
+        if "hard_gates" not in body.model_fields_set:
+            payload["hard_gates"] = prior.hard_gates
     payload["name"] = body.name.strip()
     job = SavedJobProfile(**payload, created_at=prior.created_at if prior else now, updated_at=now)
     if not configuration.write("jobs", job.name.lower(), job.model_dump(), create=create):

@@ -3,12 +3,13 @@ import { isAxiosError } from 'axios'
 import { deleteHistoryBatch, downloadHistoryReports, getHistoryBatch, getHistoryReportUrl, listHistory, updateHistoryBatch } from '../api/client'
 import type { BatchCounts, BatchDetail, BatchStatus, BatchSummary, Stage, WSResultMsg } from '../types'
 import { CandidateReviewDialog } from './CandidateReviewDialog'
+import { matchVerdictLabels } from './CandidateBrief'
 
 const statusLabels: Record<BatchStatus, string> = { pending: '待处理', reviewed: '已复核', archived: '已归档' }
 const resultLabels: Partial<Record<Stage, string>> = { done: '已评分', review: '待复核', filtered: '初筛未通过', error: '处理失败', skipped: '已跳过' }
 const groups: { key: keyof BatchCounts; label: string; color: string }[] = [
-  { key: 'passed', label: '高度匹配 · ≥80', color: '#20976a' },
-  { key: 'scored', label: '已评分 · <80', color: '#5375de' },
+  { key: 'passed', label: '适合进一步面试', color: '#20976a' },
+  { key: 'scored', label: '其他已评分', color: '#5375de' },
   { key: 'review', label: '待复核', color: '#ce9237' },
   { key: 'filtered', label: '初筛未通过', color: '#c85e69' },
   { key: 'other', label: '失败或跳过', color: '#8795a8' },
@@ -108,7 +109,7 @@ function HistoryReports({ batch, onReview }: { batch: BatchDetail; onReview: (ca
         onClick={() => void download()}>{downloading ? '正在打包…' : `下载 ZIP（${selected.length} 份）`}</button>
     </div>}
     {downloadError && <p role="alert" className="work-muted">报告下载失败，请重新下载或打开单人报告确认该报告可读取。</p>}
-    {([['已评分 · 按分数降序', scored], ['未评分', unscored]] as const).map(([label, candidates]) => candidates.length > 0 &&
+    {([['已评分 · 按分数降序', scored], ['需核实、门槛冲突或未评分', unscored]] as const).map(([label, candidates]) => candidates.length > 0 &&
       <div className="space-y-2" key={label}>
         <h3 className="font-medium">{label}（{candidates.length} 人）</h3>
         <div className="overflow-x-auto"><table className="work-table" aria-label={label}>
@@ -123,8 +124,11 @@ function HistoryReports({ batch, onReview }: { batch: BatchDetail; onReview: (ca
                   const checked = event.target.checked
                   setSelection(current => checked ? [...current, id] : current.filter(value => value !== id))
                 }} />}</td>}
-              <td>{name}</td><td>{candidate.score ?? '—'}</td>
-              <td>{candidate.screening_reason || candidate.error || resultLabels[candidate.stage] || '未评分'}</td>
+              <td>{name}</td><td>{candidate.analysis?.match_summary?.evidence_score ?? candidate.score ?? '—'}</td>
+              <td>{candidate.analysis?.match_summary
+                ? <><strong>{matchVerdictLabels[candidate.analysis.match_summary.verdict]}</strong>
+                  <p className="work-muted">{candidate.analysis.match_summary.reason}</p></>
+                : candidate.screening_reason || candidate.error || resultLabels[candidate.stage] || '未评分'}</td>
               <td>{report && <div className="flex flex-wrap gap-2">
                 {!import.meta.env.VITE_HOPEWISE_REMOTE_PREVIEW && <button type="button" className="work-button" onClick={() => onReview(candidate)}>
                   信息补充
@@ -177,7 +181,7 @@ export function HistoryDashboard() {
     {!data && !message && <p role="status" className="work-muted">正在加载历史记录…</p>}
     {data && <>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {([['分析批次', data.stats.batches], ['简历总数', data.stats.total], ['高度匹配人数', data.stats.passed], ['待复核人数', data.stats.review]] as const)
+        {([['分析批次', data.stats.batches], ['简历总数', data.stats.total], ['适合进一步面试', data.stats.passed], ['需关注人数', data.stats.review]] as const)
           .map(([label, value]) => <div className="work-card" key={label}><p className="work-muted">{label}</p><strong className="text-3xl">{value}</strong></div>)}
       </div>
       <Charts rows={data.batches} stats={data.stats} />

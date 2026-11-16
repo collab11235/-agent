@@ -23,8 +23,10 @@ from models.schemas import (
     AnalysisTheme,
     StartProcessingResponse,
     ScoringSchema,
+    normalize_hard_gates,
 )
 from agents.analysis_theme import build_rubric
+from agents.match_summary import MATCH_LABELS
 from server.export.analysis import html_report, word_report
 from agents.jd_agent import parse_job_description
 from server.routes.jobs import lookup_job
@@ -59,6 +61,7 @@ async def process_resumes(
     scoring_schema_json: str | None = Form(None),
     interview_focus: str | None = Form(None, max_length=500),
     round_focus: str = Form("", max_length=500),
+    hard_gates_json: str | None = Form(None, max_length=5000),
     saved_job_name: str | None = Form(None),
 ):
     """
@@ -76,6 +79,7 @@ async def process_resumes(
         raise HTTPException(status_code=413, detail="每批文件总大小不能超过 200 MiB。")
     saved_rules = []
     saved_focus = ""
+    saved_hard_gates = []
     try:
         model_config = await run_in_threadpool(get_model_config)
     except ModelSettingsError as exc:
@@ -90,6 +94,7 @@ async def process_resumes(
             jd_structured, scoring_schema = saved.structured, saved.scoring_schema
             saved_rules = saved.initial_rules or []
             saved_focus = saved.interview_focus
+            saved_hard_gates = saved.hard_gates
         else:
             with use_model_config(model_config):
                 jd_id, jd_structured, scoring_schema = await parse_job_description(jd_text)
@@ -100,6 +105,11 @@ async def process_resumes(
 
     jd_dict = jd_structured.model_dump()
     jd_dict["job_description"] = jd_text.strip()
+    try:
+        hard_gates = normalize_hard_gates(_json.loads(hard_gates_json)) if hard_gates_json is not None else saved_hard_gates
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, "岗位硬门槛须为不超过 10 条的文字列表，每条最多 200 字。") from exc
+    jd_dict["hard_gates"] = hard_gates
     if saved_rules:
         jd_dict["review_requirements"] = list(dict.fromkeys(rule.requirement for rule in saved_rules))
 
@@ -178,6 +188,7 @@ async def process_resumes(
                     "job": jd_dict,
                     "interview_focus": focus,
                     "round_focus": round_focus,
+                    "hard_gates": hard_gates,
                     "scoring_schema": scoring_schema_dict,
                 },
             )
@@ -243,7 +254,11 @@ async def analysis_status(session_id: UUID):
         if candidate.analysis and candidate.analysis.report:
             base = f"../report/{key}/{UUID(candidate.candidate_id)}"
             name = escape(candidate.name or candidate.file_name)
-            status = f"{candidate.score}/100" if candidate.score is not None else "评分暂缓"
+            match = candidate.analysis.match_summary
+            if match:
+                status = f"证据分 {match.evidence_score}/100 · {MATCH_LABELS[match.verdict]}"
+            else:
+                status = f"{candidate.score}/100" if candidate.score is not None else "评分暂缓"
             entries.append(
                 f'<li>{name} · {status} · '
                 f'<a href="{base}.html">查看完整报告</a> · <a href="{base}.docx">下载 Word</a></li>'

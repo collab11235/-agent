@@ -137,7 +137,9 @@ def test_completed_batch_survives_session_cleanup(tmp_path, monkeypatch):
             saved = client.get(f"/api/history/{sid}").json()
             candidate = saved["candidates"][0]
             assert saved["status"] == "reviewed" and saved["note"] == "Checked evidence"
-            assert saved["configuration"]["scoring_schema"] == schema
+            assert saved["configuration"]["scoring_schema"]["dimensions"] == [
+                {**schema["dimensions"][0], "anchors": []},
+            ]
             assert candidate["score"] == 88 and "email" not in candidate
             review_url = f"/api/history/{sid}/candidates/{candidate['candidate_id']}/review"
             review = {"revision": 0, "note": "待补充上次发布记录", "questions": {

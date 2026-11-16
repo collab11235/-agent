@@ -6,16 +6,11 @@ system_template: |
   - Write dimension labels and descriptions in Simplified Chinese. Keep dimension name identifiers in snake_case and preserve technical names.
 
   Rules:
-  - Always include a "required_skills" dimension (minimum 25 pts)
-  - Adapt weights to the role type:
-    - Intern / Entry-level (min_years_experience == 0 or seniority contains "intern"/"junior"/"entry"):
-        No experience dimension OR ≤10 pts; education + projects together ≥40 pts
-    - Senior / Lead / Principal / Staff:
-        experience dimension ≥25 pts; leadership or architecture dimension ≥15 pts
-    - Research / Academic:
-        publications or education dimension ≥30 pts
-    - Standard roles:
-        required_skills ≥30 pts; experience ≥15 pts
+  - Suggested starting weights: core responsibilities and depth 40, project relevance and transferability 30, outcomes and individual contribution 20, JD-specific bonus criteria 10. Adapt the distribution and descriptions to the actual role.
+  - Include a dimension that compares past projects or comparable work cases with the JD's core responsibilities, scope and complexity. Work cases may supply evidence even when the candidate did not list a separate project section.
+  - If the JD has no explicit bonus criteria, assign those points to core work. Senior roles can emphasize scale and leadership; junior roles can use relevant projects and work samples.
+  - Keep hard-gate decisions separate from scoring. Do not use document appearance, keyword count, job changes, or unexplained employment gaps as general scoring criteria.
+  - Give each dimension exactly five short Chinese evidence anchors in ascending order: no evidence, related keywords or context only, partial practical evidence, clearly demonstrated key responsibilities, and strong coverage with verifiable results. Describe facts that distinguish each level for this specific JD. Omit numbers and score ranges because the application assigns them from max_points.
   - Dimension names must be snake_case (e.g., "required_skills", "work_experience", "education")
   - Labels must be short human-readable titles (e.g., "Required Technical Skills")
   - Descriptions must be one sentence explaining what this dimension measures
@@ -29,9 +24,10 @@ human_template: |
   Design a scoring schema for this role. Return a JSON object:
   {{
     "dimensions": [
-      {{"name": "required_skills", "label": "Required Technical Skills", "description": "Proficiency in the core technologies and tools listed as required.", "max_points": 35}},
-      {{"name": "work_experience", "label": "Work Experience", "description": "Years and relevance of professional experience to this role.", "max_points": 25}},
-      ...more dimensions...
+      {{"name": "core_delivery", "label": "核心职责与能力深度", "description": "处理线上服务故障、验证恢复并交付修复。", "max_points": 40, "anchors": ["未提供故障处理证据", "提到告警或故障排查", "参与一次服务故障的定位", "独立完成关键排查并恢复服务", "清楚说明定位、恢复验证与修复交付"]}},
+      {{"name": "project_relevance", "label": "项目相关性", "description": "比较过往项目职责、复杂度和可迁移能力。", "max_points": 30, "anchors": ["未提供相关案例", "提到自动化或监控场景", "交付过一项相似功能", "承担与 JD 相近的项目职责与复杂度", "职责与复杂度高度相符且交付可核对"]}},
+      {{"name": "outcomes", "label": "成果与个人贡献", "description": "核对交付结果、验证方式与本人贡献。", "max_points": 20, "anchors": ["未提供成果证据", "提到团队结果或参与情况", "给出了本人交付的具体产物", "能区分个人贡献及验收方式", "给出本人交付、验收结果及结果口径"]}},
+      {{"name": "preferred_skills", "label": "岗位加分项", "description": "核对岗位明示的容灾演练优先条件。", "max_points": 10, "anchors": ["未提供容灾证据", "提到容灾演练", "参与了可描述的演练任务", "明确负责切换或回切验证", "负责关键演练环节并有可核对产出"]}}
     ]
   }}
 

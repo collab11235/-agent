@@ -72,12 +72,15 @@ def update_stage(session_id: str, candidate_id: str, stage: str) -> None:
 def get_results(session_id: str) -> list[CandidateResult]:
     records = _results.get(session_id, [])
     candidates = [record.candidate for record in records]
-    return sorted(candidates, key=lambda r: r.score if r.score is not None else -1, reverse=True)
+    return sorted(candidates, key=lambda r: (r.score is not None, r.evidence_score if r.evidence_score is not None else -1),
+                  reverse=True)
 
 
 def get_export_records(session_id: str) -> list[ProcessedCandidateRecord]:
     records = _results.get(session_id, [])
-    return sorted(records, key=lambda record: record.candidate.score if record.candidate.score is not None else -1, reverse=True)
+    return sorted(records, key=lambda row: (row.candidate.score is not None,
+                                           row.candidate.evidence_score if row.candidate.evidence_score is not None else -1),
+                  reverse=True)
 
 
 def get_preview(session_id: str, candidate_id: str) -> dict[str, str] | None:

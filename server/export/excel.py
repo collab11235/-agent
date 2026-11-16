@@ -8,6 +8,7 @@ from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 
 from models.schemas import ProcessedCandidateRecord
+from agents.match_summary import MATCH_LABELS
 
 
 _HEADER_FILL = PatternFill(start_color="1A1A2E", end_color="1A1A2E", fill_type="solid")
@@ -21,9 +22,9 @@ HEADERS = [
     "姓名",
     "邮箱",
     "电话",
-    "分数",
+    "简历证据分",
     "处理结果",
-    "筛选说明",
+    "匹配说明",
     "毕业年份",
     "毕业年份依据",
     "评分理由",
@@ -67,9 +68,10 @@ def generate_excel(records: list[ProcessedCandidateRecord]) -> bytes:
         name = candidate.name or "—"
         email = candidate.email or "—"
         phone = candidate.phone or "—"
-        score = candidate.score if candidate.score is not None else "—"
+        score = candidate.evidence_score if candidate.evidence_score is not None else "—"
         outcome = _format_outcome(candidate)
-        reason = candidate.screening_reason or candidate.error or "—"
+        match = candidate.analysis.match_summary if candidate.analysis else None
+        reason = match.reason if match else candidate.screening_reason or candidate.error or "—"
         graduation_year = (
             candidate.graduation_year_info.graduation_year
             if candidate.graduation_year_info.graduation_year is not None
@@ -241,6 +243,8 @@ def _format_date_range(start: str | None, end: str | None) -> str:
 
 
 def _format_outcome(candidate) -> str:
+    if candidate.analysis and candidate.analysis.match_summary:
+        return MATCH_LABELS[candidate.analysis.match_summary.verdict]
     if candidate.stage == "done":
         return "已评分"
     if candidate.stage == "filtered":
@@ -257,5 +261,5 @@ def _format_outcome(candidate) -> str:
 def _sort_key(record: ProcessedCandidateRecord) -> tuple[int, int]:
     candidate = record.candidate
     ranked_priority = 0 if candidate.stage == "done" else 1
-    score = -(candidate.score or 0) if candidate.stage == "done" else 0
+    score = -(candidate.evidence_score or 0)
     return ranked_priority, score

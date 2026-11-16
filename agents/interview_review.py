@@ -39,16 +39,24 @@ def locate_evidence(quote: str, parts: list[SourcePart]) -> EvidenceLocation | N
     return None
 
 
-def verify_requirements(items: list[str], proposed: list[RequirementCheck], parts: list[SourcePart]) -> list[RequirementCheck]:
-    by_requirement = {check.requirement: check for check in proposed}
+def verify_requirements(
+    items: list[str], proposed: list[RequirementCheck], parts: list[SourcePart], hard_gates: set[str]
+) -> list[RequirementCheck]:
+    by_requirement = {}
+    duplicates = set()
+    for check in proposed:
+        if check.requirement in by_requirement:
+            duplicates.add(check.requirement)
+        by_requirement[check.requirement] = check
     checks = []
     for item in items:
         check = by_requirement.get(item)
         location = locate_evidence(check.evidence, parts) if check else None
-        if check and check.status != "missing" and location:
-            checks.append(check.model_copy(update={"location": location}))
+        if check and item not in duplicates and check.status != "missing" and location:
+            checks.append(check.model_copy(update={"location": location, "hard_gate": item in hard_gates}))
         else:
-            checks.append(RequirementCheck(requirement=item, status="missing", reason="简历中缺少可核对的直接证据。"))
+            checks.append(RequirementCheck(requirement=item, status="missing", hard_gate=item in hard_gates,
+                                           reason="简历中缺少可核对的直接证据。"))
     return checks
 
 
@@ -73,7 +81,9 @@ def common_questions(items: list[str]) -> list[InterviewQuestion]:
 def prioritize_questions(questions: list[InterviewQuestion], checks: list[RequirementCheck]) -> list[InterviewQuestion]:
     unresolved = {check.requirement: check for check in checks if check.status != "supported"}
     covered = {question.requirement for question in questions}
-    missing_questions = [check for item, check in unresolved.items() if item not in covered]
+    missing_questions = sorted(
+        (check for item, check in unresolved.items() if item not in covered), key=lambda check: not check.hard_gate,
+    )
     fallbacks = [
         InterviewQuestion(
             target=check.requirement, requirement=check.requirement, topic="jd", gap=check.reason,
@@ -87,7 +97,9 @@ def prioritize_questions(questions: list[InterviewQuestion], checks: list[Requir
         )
         for check in missing_questions[:2]
     ]
-    ordered = sorted([*questions, *fallbacks], key=lambda question: question.requirement not in unresolved)
+    hard_gaps = {item for item, check in unresolved.items() if check.hard_gate}
+    ordered = sorted([*questions, *fallbacks],
+                     key=lambda question: (question.requirement not in hard_gaps, question.requirement not in unresolved))
     reserved = [next((index for index, question in enumerate(ordered) if question.topic == topic), None)
                 for topic in ("project", "focus", "theme")]
     selected = {index for index in reserved if index is not None}

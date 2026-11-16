@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { AxiosError } from 'axios'
 import { WorkbenchDialog } from './WorkbenchDialog'
+import { JobBatchParser, type ParsedJob } from './JobBatchParser'
 import { ChevronRight, Loader2, Plus, Trash2 } from 'lucide-react'
 import { deleteSavedJob, getSavedJob, listSavedJobs, parseJD, previewJD, saveJobProfile } from '../api/client'
 import type {
@@ -12,7 +13,7 @@ import type {
 } from '../types'
 
 interface Props {
-  onParsed: (jdText: string, structured: JDStructured, schema: ScoringSchema, savedName?: string, interviewFocus?: string) => void
+  onParsed: (jdText: string, structured: JDStructured, schema: ScoringSchema, savedName?: string, interviewFocus?: string, hardGates?: string[], overrideHardGates?: boolean) => void
   onProceed: (schema: ScoringSchema) => void
 }
 
@@ -21,6 +22,35 @@ function toSnakeCase(label: string): string {
 }
 
 const EMPTY_NEW_DIM = { label: '', description: '', max_points: '' }
+const scoreSourceLabel = { ai: 'AI 建议', fallback: '默认模板' }
+const nonEmptyLines = (text: string) => text.split(/\r\n?|\n/).map(line => line.trim()).filter(Boolean)
+const scoreRanges = (max: number) => {
+  const ranges = [{ label: '0 分', tier: 0 }]
+  for (let tier = 1; tier <= 4; tier++) {
+    const lower = Math.floor((tier - 1) * max / 4) + 1
+    const upper = Math.floor(tier * max / 4)
+    if (lower <= upper) ranges.push({ label: lower === upper ? `${lower} 分` : `${lower}–${upper} 分`, tier })
+  }
+  return ranges
+}
+
+function resizeScoreExamples(lines: string[], max: number) {
+  const last = lines[lines.length - 1]?.match(/^(?:\d+–)?(\d+) 分：/)
+  if (!last) return null
+  const previous = scoreRanges(Number(last[1]))
+  if (previous.length !== lines.length || !previous.every(({ label }, index) => lines[index].startsWith(`${label}：`))) {
+    return null
+  }
+  const criteria = [
+    '简历未提供可核对的相关证据。',
+    '简历提到相关技能或场景，具体应用和本人职责仍需核实。',
+    '简历给出实际任务或案例，能证明部分岗位要求。',
+    '能核对本人负责的关键环节，职责或复杂度与岗位要求接近。',
+    '证据覆盖该维度的核心要求，交付结果或产出可以核对。',
+  ]
+  previous.forEach(({ label, tier }, index) => { criteria[tier] = lines[index].slice(label.length + 1) })
+  return scoreRanges(max).map(({ label, tier }) => `${label}：${[...criteria[tier]].slice(0, 199 - label.length).join('')}`).join('\n')
+}
 const seniorityLabels: Record<string, string> = {
   Junior: '初级', 'Mid-level': '中级', Senior: '高级', Lead: '负责人', Principal: '资深专家',
 }
@@ -30,6 +60,9 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
   const [jdText, setJdText] = useState('')
   const [search, setSearch] = useState('')
   const [editorOpen, setEditorOpen] = useState(false)
+  const [batchOpen, setBatchOpen] = useState(false)
+  const resultHeading = useRef<HTMLHeadingElement>(null)
+  const revealParsed = useRef(false)
   const [viewJob, setViewJob] = useState<SavedJobProfile | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -41,6 +74,8 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
   const [savedText, setSavedText] = useState('')
   const [loadingSavedJob, setLoadingSavedJob] = useState(false)
   const [dims, setDims] = useState<ScoringDimension[]>([])
+  const [scoreSource, setScoreSource] = useState<ScoringSchema['generation_source']>(null)
+  const [anchorDrafts, setAnchorDrafts] = useState<Map<string, string>>(() => new Map())
   const [showAddForm, setShowAddForm] = useState(false)
   const [newDim, setNewDim] = useState(EMPTY_NEW_DIM)
   const [addError, setAddError] = useState<string | null>(null)
@@ -51,15 +86,38 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
   const [interviewFocus, setInterviewFocus] = useState('')
   const [summary, setSummary] = useState('')
   const [requiredSkills, setRequiredSkills] = useState('')
+  const [hardGateText, setHardGateText] = useState('')
   const [quick, setQuick] = useState<JDStructured | null>(null)
   const [quickLoading, setQuickLoading] = useState(false)
 
   const total = dims.reduce((s, d) => s + d.max_points, 0)
   const totalOk = total === 100 && dims.every(d => d.max_points > 0 && d.label.trim() && d.description.trim())
+  const showingSavedScoring = Boolean(editingSavedJob) && jdText.trim() === savedText.trim()
+  const hardGates = [...new Set(nonEmptyLines(hardGateText))]
+  const hardGateError = hardGates.length > 10 || hardGates.some(gate => [...gate].length > 200)
+    ? '硬门槛最多 10 项，每项最多 200 字。'
+    : ''
+  const anchorErrors = new Set(dims.filter(dim => {
+    const anchors = nonEmptyLines(anchorDrafts.get(dim.name) ?? '')
+    return anchors.length > 5 || anchors.some(anchor => [...anchor].length > 200)
+  }).map(dim => dim.name))
+  const configuredSchema = (): ScoringSchema => ({
+    dimensions: dims.map(dim => {
+      const draft = anchorDrafts.get(dim.name)
+      return draft === undefined ? dim : { ...dim, anchors: nonEmptyLines(draft) }
+    }),
+  })
 
   useEffect(() => {
     void refreshSavedJobs()
   }, [])
+
+  useEffect(() => {
+    if (!editorOpen || !preview || !revealParsed.current || !resultHeading.current) return
+    revealParsed.current = false
+    resultHeading.current.focus({ preventScroll: true })
+    resultHeading.current.scrollIntoView({ block: 'start' })
+  }, [editorOpen, preview])
 
   const refreshSavedJobs = async () => {
     setLoadingSavedJobs(true)
@@ -78,6 +136,8 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
     setJdText(text)
     setPreview(structured)
     setDims(schema.dimensions)
+    setScoreSource(schema.generation_source)
+    setAnchorDrafts(new Map())
     setShowAddForm(false)
     setNewDim(EMPTY_NEW_DIM)
     setAddError(null)
@@ -92,21 +152,28 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!jdText.trim()) return
-    if (preview) { setSaveSuccess('岗位原文未变化，继续使用当前解析。'); return }
+    if (preview) {
+      setSaveSuccess('岗位原文未变化，继续使用当前解析。')
+      resultHeading.current?.focus({ preventScroll: true })
+      resultHeading.current?.scrollIntoView({ block: 'start' })
+      return
+    }
     setLoading(true)
     setError(null)
     setPreview(null)
     setDims([])
+    setAnchorDrafts(new Map())
     setShowAddForm(false)
     setSaveError(null)
     setSaveSuccess(null)
     try {
       const res = await parseJD(jdText)
+      revealParsed.current = true
       applyParsedJD(jdText, res.structured, res.scoring_schema, res.summary)
       if (editingSavedJob) setSaveName(editingSavedJob)
     } catch (err: unknown) {
-      const msg = '岗位解析失败，请重试。'
-      setError(msg)
+      const detail = err instanceof AxiosError ? err.response?.data?.detail : null
+      setError(typeof detail === 'string' ? detail : '岗位解析失败，原文已保留，请检查服务连接后重试。')
     } finally {
       setLoading(false)
     }
@@ -123,12 +190,14 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
       const job = await getSavedJob(name)
       if (action === 'view') { setViewJob(job); return }
       if (action === 'use') {
-        onParsed(job.jd_text, job.structured, job.scoring_schema, job.name, job.interview_focus)
+        onParsed(job.jd_text, job.structured, job.scoring_schema, job.name, job.interview_focus, job.hard_gates)
         onProceed(job.scoring_schema)
         return
       }
       setViewJob(null)
+      revealParsed.current = true
       applyParsedJD(job.jd_text, job.structured, job.scoring_schema, job.summary, job.interview_focus)
+      setHardGateText((job.hard_gates ?? []).join('\n'))
       setQuick(null)
       setEditingSavedJob(job.name)
       setSavedText(job.jd_text)
@@ -162,15 +231,24 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
     setSavedText('')
     setJdText('')
     setDims([])
+    setAnchorDrafts(new Map())
     setPreview(null)
     setQuick(null)
     setSaveName('')
     setSummary('')
     setInterviewFocus('')
     setRequiredSkills('')
+    setHardGateText('')
     setError(null)
     setSaveError(null)
     setSaveSuccess(null)
+  }
+
+  function reviewBatchJob(text: string, result: ParsedJob) {
+    setBatchOpen(false)
+    startNewJob()
+    revealParsed.current = true
+    applyParsedJD(text, result.structured, result.scoring_schema, result.summary)
   }
 
   async function handleQuickPreview() {
@@ -186,6 +264,16 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
     setDims(prev => prev.map((d, i) => i === idx ? { ...d, max_points: isNaN(val) ? 0 : Math.max(0, Math.min(100, val)) } : d))
   }
 
+  const updateExampleRanges = (dimension: ScoringDimension) => {
+    if (!dimension.max_points) return
+    const draft = anchorDrafts.get(dimension.name)
+    const lines = draft === undefined ? dimension.anchors ?? [] : nonEmptyLines(draft)
+    const updated = resizeScoreExamples(lines, dimension.max_points)
+    if (updated !== null && updated !== lines.join('\n')) {
+      setAnchorDrafts(prev => new Map(prev).set(dimension.name, updated))
+    }
+  }
+
   const updateLabel = (idx: number, label: string) => {
     setDims(prev => prev.map((d, i) => i === idx ? { ...d, label } : d))
   }
@@ -195,7 +283,13 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
   }
 
   const removeDim = (idx: number) => {
+    const name = dims[idx].name
     setDims(prev => prev.filter((_, i) => i !== idx))
+    setAnchorDrafts(prev => {
+      const next = new Map(prev)
+      next.delete(name)
+      return next
+    })
   }
 
   const handleAddDim = () => {
@@ -217,15 +311,16 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
   })
 
   const handleProceed = () => {
-    if (!preview) return
+    if (!preview || hardGateError || anchorErrors.size) return
     const savedName = jdText.trim() === savedText.trim() ? editingSavedJob : undefined
-    onParsed(jdText, structuredForUse(preview), { dimensions: dims }, savedName, interviewFocus)
+    const schema = configuredSchema()
+    onParsed(jdText, structuredForUse(preview), schema, savedName, interviewFocus, hardGates, true)
     setEditorOpen(false)
-    onProceed({ dimensions: dims })
+    onProceed(schema)
   }
 
   const handleSaveJob = async () => {
-    if (!preview || !jdText.trim() || !saveName.trim() || !totalOk) return
+    if (!preview || !jdText.trim() || !saveName.trim() || !totalOk || hardGateError || anchorErrors.size) return
     setSaveLoading(true)
     setSaveError(null)
     setSaveSuccess(null)
@@ -234,9 +329,10 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
         name: saveName,
         jd_text: jdText,
         structured: structuredForUse(preview),
-        scoring_schema: { dimensions: dims },
+        scoring_schema: configuredSchema(),
         summary,
         interview_focus: interviewFocus,
+        hard_gates: hardGates,
       }, editingSavedJob && editingSavedJob === saveName.trim() ? editingSavedJob : undefined)
       setSaveSuccess(`已保存「${job.name}」，下次可直接加载。`)
       setEditingSavedJob(job.name)
@@ -244,7 +340,8 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
       await refreshSavedJobs()
     } catch (err: unknown) {
       if (err instanceof AxiosError) {
-        setSaveError(err.response?.data?.detail || '保存岗位失败，请重试。')
+        const detail = err.response?.data?.detail
+        setSaveError(typeof detail === 'string' ? detail : '保存岗位失败，请检查填写内容后重试。')
       } else {
         const msg = '保存岗位失败，请重试。'
         setSaveError(msg)
@@ -258,7 +355,10 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
     <div className="work-page space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div><h1 className="work-title">岗位解析</h1><p className="work-muted mt-1">解析并保存岗位配置。选已保存的岗位可直接复用。</p></div>
-        <button type="button" className="work-button work-primary" onClick={startNewJob} disabled={loading || loadingSavedJob}>新建岗位</button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="work-button" onClick={() => setBatchOpen(true)} disabled={loading || loadingSavedJob}>批量解析 JD</button>
+          <button type="button" className="work-button work-primary" onClick={startNewJob} disabled={loading || loadingSavedJob}>新建岗位</button>
+        </div>
       </div>
       <div className="flex gap-2">
         <input type="search" className="work-input flex-1" aria-label="搜索岗位" placeholder="搜索岗位名称" value={search} onChange={e => setSearch(e.target.value)} />
@@ -283,24 +383,39 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
         <p className="work-muted">没有符合条件的岗位。</p>}
       {viewJob && <WorkbenchDialog title={viewJob.name} description="已保存的岗位配置" busy={loadingSavedJob} onClose={() => setViewJob(null)}
         footer={<><button className="work-button" onClick={() => void handleLoadSavedJob(viewJob.name)}>编辑岗位</button>
-          <button className="work-button work-primary" onClick={() => { const job = viewJob; setViewJob(null); onParsed(job.jd_text, job.structured, job.scoring_schema, job.name, job.interview_focus); onProceed(job.scoring_schema) }}>使用岗位</button></>}>
+          <button className="work-button work-primary" onClick={() => { const job = viewJob; setViewJob(null); onParsed(job.jd_text, job.structured, job.scoring_schema, job.name, job.interview_focus, job.hard_gates); onProceed(job.scoring_schema) }}>使用岗位</button></>}>
         <div className="space-y-4">
           <section className="work-card"><h3 className="work-heading">岗位总结</h3><p className="work-muted mt-1">{viewJob.summary || viewJob.structured.role_title}</p></section>
           <div className="grid gap-3 sm:grid-cols-2">
             <section className="work-card"><h3 className="work-heading">必备技能</h3><p className="work-muted mt-1">{viewJob.structured.required_skills.join('、') || '未填写'}</p></section>
+            <section className="work-card">
+              <h3 className="work-heading">已确认硬门槛</h3>
+              {viewJob.hard_gates?.length
+                ? <ul className="work-muted list-disc pl-5 mt-1">{viewJob.hard_gates.map(gate => <li key={gate}>{gate}</li>)}</ul>
+                : <p className="work-muted mt-1">未设置</p>}
+            </section>
           </div>
           <section className="work-card"><h3 className="work-heading">评分权重</h3><ul className="divide-y divide-slate-100 mt-2">
-            {viewJob.scoring_schema.dimensions.map(d => <li key={d.name} className="flex justify-between gap-3 py-2 text-sm"><span>{d.label}</span><strong>{d.max_points} 分</strong></li>)}
+            {viewJob.scoring_schema.dimensions.map(d => (
+              <li key={d.name} className="py-2 text-sm">
+                <div className="flex justify-between gap-3"><span>{d.label}</span><strong>{d.max_points} 分</strong></div>
+                {Boolean(d.anchors?.length) && (
+                  <ul className="work-muted list-disc pl-5 mt-1">{d.anchors?.map((anchor, index) => <li key={index}>{anchor}</li>)}</ul>
+                )}
+              </li>
+            ))}
           </ul></section>
           {viewJob.interview_focus && <section className="work-card"><h3 className="work-heading">岗位面试重点</h3><p className="work-muted whitespace-pre-wrap">{viewJob.interview_focus}</p></section>}
           <details className="work-card"><summary className="cursor-pointer font-medium text-blue-800">查看原始岗位描述</summary><p className="whitespace-pre-wrap work-muted mt-2">{viewJob.jd_text}</p></details>
         </div>
       </WorkbenchDialog>}
+      <JobBatchParser open={batchOpen} onClose={() => setBatchOpen(false)} onSelect={reviewBatchJob} />
       {editorOpen && <WorkbenchDialog title={editingSavedJob ? '编辑岗位' : '新建岗位'}
+        wide
         description="已有解析可直接调整；只在岗位原文变化后重新提取。"
         busy={loading || quickLoading || saveLoading} onClose={() => setEditorOpen(false)}
         footer={<><button className="work-button" onClick={() => setEditorOpen(false)} disabled={loading || saveLoading}>取消</button>
-          <button className="work-button work-primary" disabled={!totalOk || !preview || !saveName.trim() || loading || saveLoading} onClick={() => void handleSaveJob()}>{saveLoading ? '正在保存…' : '保存岗位'}</button></>}>
+          <button className="work-button work-primary" disabled={!totalOk || !preview || !saveName.trim() || loading || saveLoading || Boolean(hardGateError) || anchorErrors.size > 0} onClick={() => void handleSaveJob()}>{saveLoading ? '正在保存…' : '保存岗位'}</button></>}>
       <form onSubmit={handleSubmit} className="work-card space-y-4">
         <textarea
           value={jdText}
@@ -312,7 +427,7 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
                   }}
           placeholder="在此粘贴完整的岗位描述…"
           aria-label="岗位描述"
-          rows={6}
+          rows={11}
           className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-800 placeholder-gray-400 shadow-sm focus:outline-none focus:ring-2 focus:ring-brand-500 resize-y font-mono"
         />
 
@@ -345,94 +460,32 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
         </div>
       </form>
 
-      {preview && dims.length > 0 && (
+      {preview && (
         <div className="mt-8 space-y-4">
-          <div className="rounded-xl border border-green-200 bg-green-50 p-5">
-            <h3 className="font-semibold text-green-800 mb-3 flex items-center gap-2">
-              <span className="w-5 h-5 rounded-full bg-green-500 text-white text-xs flex items-center justify-center">✓</span>
-              岗位解析完成
-            </h3>
-            <label className="block text-sm mb-3">岗位总结
-              <textarea value={summary} maxLength={2500} onChange={e => setSummary(e.target.value)}
-                className="block mt-1 w-full rounded-lg border p-2 bg-white" rows={3} />
-            </label>
-            <label className="block text-sm mb-3">岗位必备技能
-              <textarea value={requiredSkills} onChange={e => setRequiredSkills(e.target.value)}
-                className="work-input block mt-1 w-full" rows={2} placeholder="每行一项，在候选人报告里逐项核验" />
-            </label>
-            <label className="block text-sm font-medium">岗位面试重点（可选）
-              <textarea className="work-input mt-1 block w-full" maxLength={500} rows={2}
-                value={interviewFocus} onChange={e => setInterviewFocus(e.target.value)}
-                placeholder="例如：核实本人负责的上线和回滚步骤" />
-            </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+          <div className="rounded-xl border border-blue-200 bg-blue-50 p-5">
+            <div className="mb-2 flex flex-wrap items-start justify-between gap-3">
               <div>
-                <span className="font-medium text-gray-700">岗位：</span>{' '}
-                <span className="text-gray-900">{preview.role_title}</span>
-              </div>
-              {preview.seniority_level && (
-                <div>
-                  <span className="font-medium text-gray-700">级别：</span>{' '}
-                  <span className="text-gray-900">{seniorityLabels[preview.seniority_level] ?? preview.seniority_level}</span>
-                </div>
-              )}
-              {preview.min_years_experience !== undefined && preview.min_years_experience !== null && (
-                <div>
-                  <span className="font-medium text-gray-700">最低工作年限：</span>{' '}
-                  <span className="text-gray-900">{preview.min_years_experience} 年</span>
-                </div>
-              )}
-            </div>
-            {preview.required_skills?.length > 0 && (
-              <div className="mt-3">
-                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">必备技能</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {preview.required_skills.map(s => (
-                    <span key={s} className="px-2 py-0.5 rounded-full bg-brand-100 text-brand-700 text-xs font-medium">{s}</span>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h3 className="font-semibold text-emerald-900">保存岗位配置</h3>
-                <p className="text-xs text-emerald-700 mt-1">
-                  保存岗位描述和评分标准，方便下次直接使用。
+                {!showingSavedScoring && <p role="status" className="text-sm font-semibold text-emerald-700">岗位解析完成</p>}
+                <h3 ref={resultHeading} tabIndex={-1} className="scroll-mt-10 text-xl font-bold text-slate-900 focus-visible:outline-none sm:text-2xl">评分标准</h3>
+                <p className="mt-1 text-sm font-medium text-blue-800">
+                  {showingSavedScoring ? '已保存的岗位配置' : scoreSource ? scoreSourceLabel[scoreSource] : '按岗位描述生成的建议'}
                 </p>
               </div>
-              {saveSuccess && <span className="text-xs font-medium text-emerald-700">{saveSuccess}</span>}
-            </div>
-            <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
-              <input
-                type="text"
-                value={saveName}
-                aria-label="岗位配置名称"
-                disabled={Boolean(editingSavedJob) || saveLoading}
-                onChange={e => setSaveName(e.target.value)}
-                placeholder="输入岗位配置名称"
-                className="w-full rounded-xl border border-emerald-200 bg-white px-4 py-3 text-sm text-gray-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-              />
-            </div>
-            {saveError && (
-              <p className="mt-2 text-xs text-red-600">{saveError}</p>
-            )}
-          </div>
-
-          <div className="rounded-xl border border-blue-200 bg-blue-50 p-5">
-            <div className="flex items-start justify-between mb-1">
-              <h3 className="font-semibold text-blue-800">评分标准</h3>
-              <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
-                totalOk ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
+              <p aria-live="polite" className={`rounded-lg px-4 py-2 text-sm font-medium ${
+                totalOk ? 'bg-emerald-100 text-emerald-900' : 'bg-red-100 text-red-900'
               }`}>
-                {total} / 100 分
-              </span>
+                <span className="mr-2">总分</span><strong className="text-2xl tabular-nums">{total}</strong> / 100
+              </p>
             </div>
-            <p className="text-xs text-blue-600 mb-4">
+            <p className="mb-4 text-sm text-slate-700">
               可调整维度名称、说明和分值，总分必须为 100 分。
             </p>
+
+            <ul className="mb-4 flex flex-wrap gap-2">
+              {dims.map(dim => <li key={dim.name} className="rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm text-slate-800">
+                {dim.label} <strong className="ml-1 text-base tabular-nums text-blue-900">{dim.max_points} 分</strong>
+              </li>)}
+            </ul>
 
             <div className="space-y-2">
               {dims.map((dim, idx) => (
@@ -440,38 +493,50 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
                   <div className="flex items-center gap-2">
                     <input
                       type="text"
+                      aria-label={`维度 ${idx + 1} 名称`}
                       value={dim.label}
                       onChange={e => updateLabel(idx, e.target.value)}
-                      className="flex-1 min-w-0 text-sm font-medium text-gray-900 bg-transparent border-b border-transparent hover:border-gray-300 focus:border-brand-500 focus:outline-none py-0.5"
+                      className="work-input min-w-0 flex-1 text-base font-semibold text-slate-900"
                       placeholder="维度名称"
                     />
                     <div className="flex items-center gap-1 shrink-0">
                       <input
                         type="number"
+                        aria-label={`维度 ${idx + 1} 分值`}
                         min={1}
                         max={100}
                         value={dim.max_points}
                         onChange={e => updatePts(idx, e.target.value)}
-                        className="w-14 text-center text-sm font-semibold rounded-lg border border-blue-200 bg-brand-50 text-brand-700 focus:outline-none focus:ring-1 focus:ring-brand-500 py-1"
+                        onBlur={() => updateExampleRanges(dim)}
+                        className="work-input w-20 text-center text-xl font-bold tabular-nums text-blue-900"
                       />
-                      <span className="text-xs text-gray-400">分</span>
+                      <span className="text-sm text-slate-700">分</span>
                     </div>
                     <button
                       type="button"
                       onClick={() => removeDim(idx)}
-                      className="shrink-0 p-1 rounded-lg text-gray-300 hover:text-red-500 hover:bg-red-50 transition-colors"
+                      className="shrink-0 rounded-lg p-2 text-slate-500 hover:bg-red-50 hover:text-red-700 focus-visible:ring-2 focus-visible:ring-red-500"
                       title="删除维度"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
-                  <input
-                    type="text"
-                    value={dim.description}
-                    onChange={e => updateDescription(idx, e.target.value)}
-                    className="w-full text-xs text-gray-500 bg-transparent border-b border-transparent hover:border-gray-200 focus:border-brand-400 focus:outline-none py-0.5"
-                    placeholder="填写这个维度的评分依据"
-                  />
+                  <label className="block text-sm font-medium text-slate-700">评分依据
+                    <textarea className="work-input mt-1 block w-full resize-y text-base leading-relaxed" rows={4}
+                      value={dim.description} onChange={e => updateDescription(idx, e.target.value)}
+                      placeholder="填写这个维度的评分依据" />
+                  </label>
+                  <label className="block text-sm text-slate-700">评分示例（可选，每行一条，最多 5 条）
+                    <textarea className="work-input mt-1 block w-full resize-y text-sm" rows={5}
+                      value={anchorDrafts.get(dim.name) ?? dim.anchors?.join('\n') ?? ''}
+                      aria-invalid={anchorErrors.has(dim.name)}
+                      placeholder={'0 分：缺少直接证据\n按分值区间填写可核对的证据'}
+                      onChange={event => {
+                        const draft = event.target.value
+                        setAnchorDrafts(prev => new Map(prev).set(dim.name, draft))
+                      }} />
+                  </label>
+                  {anchorErrors.has(dim.name) && <p role="alert" className="text-xs text-red-700">每个维度最多填写 5 条评分示例，每条最多 200 字。</p>}
                 </div>
               ))}
             </div>
@@ -534,9 +599,90 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
             )}
 
             {!totalOk && (
-              <p className="mt-3 text-xs text-red-600 font-medium">
-                各维度分值之和必须为 100 分，当前为 {total} 分。
+              <p role="alert" className="mt-3 text-sm font-medium text-red-700">
+                {total !== 100 ? `各维度分值之和必须为 100 分，当前为 ${total} 分。` : '请补齐每个维度的名称、评分依据和正数分值。'}
               </p>
+            )}
+          </div>
+
+          <div className="rounded-xl border border-green-200 bg-green-50 p-5">
+            <h3 className="mb-3 text-lg font-semibold text-green-900">岗位要求</h3>
+            <label className="block text-sm mb-3">岗位总结
+              <textarea value={summary} maxLength={2500} onChange={e => setSummary(e.target.value)}
+                className="block mt-1 w-full rounded-lg border p-2 bg-white" rows={3} />
+            </label>
+            <label className="block text-sm mb-3">岗位必备技能
+              <textarea value={requiredSkills} onChange={e => setRequiredSkills(e.target.value)}
+                className="work-input block mt-1 w-full" rows={2} placeholder="每行一项，在候选人报告里逐项核验" />
+            </label>
+            <label className="block text-sm font-medium">岗位面试重点（可选）
+              <textarea className="work-input mt-1 block w-full resize-y text-base leading-relaxed" maxLength={500} rows={5}
+                value={interviewFocus} onChange={e => setInterviewFocus(e.target.value)}
+                placeholder="例如：核实本人负责的上线和回滚步骤" />
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+              <div>
+                <span className="font-medium text-gray-700">岗位：</span>{' '}
+                <span className="text-gray-900">{preview.role_title}</span>
+              </div>
+              {preview.seniority_level && (
+                <div>
+                  <span className="font-medium text-gray-700">级别：</span>{' '}
+                  <span className="text-gray-900">{seniorityLabels[preview.seniority_level] ?? preview.seniority_level}</span>
+                </div>
+              )}
+              {preview.min_years_experience !== undefined && preview.min_years_experience !== null && (
+                <div>
+                  <span className="font-medium text-gray-700">最低工作年限：</span>{' '}
+                  <span className="text-gray-900">{preview.min_years_experience} 年</span>
+                </div>
+              )}
+            </div>
+            {preview.required_skills?.length > 0 && (
+              <div className="mt-3">
+                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">必备技能</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {preview.required_skills.map(s => (
+                    <span key={s} className="px-2 py-0.5 rounded-full bg-brand-100 text-brand-700 text-xs font-medium">{s}</span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <section className="work-card space-y-2">
+            <label className="block text-sm font-medium" htmlFor="job-hard-gates">岗位硬门槛（可选）</label>
+            <p className="work-muted" id="job-hard-gates-help">只填写已确认必须满足的条件，每行一项。例如：持有效低压电工作业证。保存岗位或确认配置时会采用这些条件；留空表示不设门槛。</p>
+            <textarea id="job-hard-gates" className="work-input block w-full" rows={3}
+              aria-describedby={hardGateError ? 'job-hard-gates-help job-hard-gates-error' : 'job-hard-gates-help'}
+              aria-invalid={Boolean(hardGateError)}
+              value={hardGateText} onChange={event => setHardGateText(event.target.value)} />
+            {hardGateError && <p id="job-hard-gates-error" role="alert" className="text-xs text-red-700">{hardGateError}</p>}
+          </section>
+
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h3 className="font-semibold text-emerald-900">保存岗位配置</h3>
+                <p className="text-xs text-emerald-700 mt-1">
+                  保存岗位描述和评分标准，方便下次直接使用。
+                </p>
+              </div>
+              {saveSuccess && <span className="text-xs font-medium text-emerald-700">{saveSuccess}</span>}
+            </div>
+            <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+              <input
+                type="text"
+                value={saveName}
+                aria-label="岗位配置名称"
+                disabled={Boolean(editingSavedJob) || saveLoading}
+                onChange={e => setSaveName(e.target.value)}
+                placeholder="输入岗位配置名称"
+                className="w-full rounded-xl border border-emerald-200 bg-white px-4 py-3 text-sm text-gray-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
+              />
+            </div>
+            {saveError && (
+              <p className="mt-2 text-xs text-red-600">{saveError}</p>
             )}
           </div>
 
@@ -544,10 +690,10 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
             <button
               type="button"
               onClick={handleProceed}
-              disabled={!totalOk || dims.length === 0}
+              disabled={!totalOk || dims.length === 0 || Boolean(hardGateError) || saveLoading || anchorErrors.size > 0}
               className="flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-600 text-white font-semibold text-sm hover:bg-brand-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-md"
             >
-              确认评分标准，上传简历 <ChevronRight className="w-4 h-4" />
+              确认配置，上传简历 <ChevronRight className="w-4 h-4" />
             </button>
           </div>
         </div>

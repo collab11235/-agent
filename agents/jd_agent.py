@@ -60,7 +60,7 @@ async def parse_job_description(jd_text: str) -> tuple[str, JobDescriptionStruct
             raw_output = await invoke_with_retry(chain, {"job_description": jd_text})
             structured = JobDescriptionStructured(**raw_output)
         except ValidationError as e:
-            logger.error("jd_validation_error", jd_id=jd_id, error=str(e))
+            logger.error("jd_validation_error", jd_id=jd_id, issues=e.error_count())
             raise
         except Exception as e:
             logger.error("jd_llm_error", jd_id=jd_id, error=str(e))

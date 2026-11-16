@@ -65,9 +65,17 @@ def test_batch_ranking_and_exports(tmp_path, monkeypatch):
              (d["name"] == "theme_impact" and text.startswith("乙")) else 0}
             for d in rubric
         ]
-        return {"resume": {"personal_info": {"first_name": text.split()[0]}}, "scores": scores, "report": {
+        checks = [{"requirement": "必须做过 Python 项目", "status": "conflict", "evidence": text}]
+        return {"resume": {"personal_info": {"first_name": text.split()[0]}}, "scores": scores,
+                "required_checks": checks if text.startswith("本人没有") else [], "report": {
             "summary": text,
             "observations": [{"label": "项目", "finding": "自动化经验", "evidence": text}],
+            "project_matches": [
+                {"title": "自动化项目", "relation": "transferable", "relevance": "有自动化交付线索",
+                 "gap": "待核实职责边界", "requirements": ["Python"], "evidence": text},
+                {"title": "虚构项目", "relation": "direct", "relevance": "未在原文验证",
+                 "evidence": "简历没有的段落"},
+            ],
             "questions": [{"target": "核验个人贡献", "question": round_focus or "你负责哪一步？",
                            "follow_up": "遇到异常如何处理？", "signals": "能解释真实场景", "evidence": text}],
         }}
@@ -190,12 +198,27 @@ def test_batch_ranking_and_exports(tmp_path, monkeypatch):
         assert review["stage"] == "review"
         assert review["score"] is None
         assert review["analysis"]["fit_score"] is None
+        assert review["analysis"]["match_summary"]["evidence_score"] == 100
+        assert review["analysis"]["match_summary"]["verdict"] == "needs_review"
         assert review["analysis"]["required_checks"][0]["status"] == "missing"
         assert review["analysis"]["dimensions"][0]["location"]["label"] == "Word 第 1 段"
         report = client.get(f"/api/resumes/report/{response.json()['session_id']}/{review['candidate_id']}.html")
         assert report.status_code == 200
-        assert "评分暂缓" in report.text
+        assert "需核实" in report.text
         assert "高度匹配" not in report.text
+        assert [row["title"] for row in review["analysis"]["report"]["project_matches"]] == ["自动化项目"]
+
+        response = client.post("/api/resumes/process", data={
+            "jd_text": "Python 开发", "saved_job_name": "saved",
+            "hard_gates_json": '["必须做过 Python 项目"]',
+        }, files=[("files", ("candidate.docx", excluded))])
+        assert response.status_code == 200, response.text
+        gate_batch = complete(client, response.json()["session_id"])
+        assert gate_batch["filtered"] == 0
+        gate = gate_batch["results"][0]["analysis"]
+        assert gate["required_checks"][0]["hard_gate"]
+        assert gate["match_summary"]["verdict"] == "gate_conflict"
+        assert gate["match_summary"]["evidence_score"] == 100
 
         response = submit(client, [("fast.docx", good_a), ("slow.docx", docx_file("慢候选人"))], "delivery")
         assert response.status_code == 200, response.text

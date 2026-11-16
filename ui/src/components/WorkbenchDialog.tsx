@@ -2,11 +2,12 @@ import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 
-export function WorkbenchDialog({ title, description, onClose, busy, children, footer }: {
+export function WorkbenchDialog({ title, description, onClose, busy, children, footer, wide }: {
   title: string
   description?: string
   onClose: () => void
   busy?: boolean
+  wide?: boolean
   children: ReactNode
   footer?: ReactNode
 }) {
@@ -27,7 +28,7 @@ export function WorkbenchDialog({ title, description, onClose, busy, children, f
 
   return createPortal(<dialog ref={dialog} aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); if (!busy) onClose() }}
-    className="work-dialog">
+    className={wide ? 'work-dialog work-dialog-wide' : 'work-dialog'}>
     <div className="work-dialog-header">
       <div><h2 id={titleId} className="text-xl sm:text-2xl font-bold text-slate-900">{title}</h2>
         {description && <p className="work-muted mt-1">{description}</p>}</div>

@@ -1,6 +1,6 @@
 from __future__ import annotations
 from typing import Any, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 # ─── Job Description Schema ────────────────────────────────────────────────────
@@ -93,10 +93,12 @@ class ScoringDimension(BaseModel):
     label: str
     description: str
     max_points: int
+    anchors: list[str] = Field(default_factory=list, max_length=5)
 
 
 class ScoringSchema(BaseModel):
     dimensions: list[ScoringDimension]
+    generation_source: Literal["ai", "fallback"] | None = None
 
 
 class AnalysisTheme(BaseModel):
@@ -118,6 +120,7 @@ class DimensionScore(BaseModel):
     reason: str
     evidence: str = ""
     location: EvidenceLocation | None = None
+    gap: str = ""
 
 
 class ReportObservation(BaseModel):
@@ -153,6 +156,19 @@ class RequirementCheck(BaseModel):
     evidence: str = ""
     reason: str = ""
     location: EvidenceLocation | None = None
+    hard_gate: bool = False
+
+
+class ProjectMatch(BaseModel):
+    title: str = Field(min_length=1, max_length=150)
+    relation: Literal["direct", "transferable", "gap"]
+    relevance: str = Field(min_length=1, max_length=500)
+    contribution: str = Field(default="", max_length=500)
+    outcome: str = Field(default="", max_length=500)
+    gap: str = Field(default="", max_length=500)
+    requirements: list[str] = Field(default_factory=list, max_length=6)
+    evidence: str = Field(default="", max_length=600)
+    location: EvidenceLocation | None = None
 
 
 class AnalysisReport(BaseModel):
@@ -160,6 +176,7 @@ class AnalysisReport(BaseModel):
     observations: list[ReportObservation] = Field(default_factory=list, max_length=15)
     questions: list[InterviewQuestion] = Field(default_factory=list, max_length=6)
     candidate_questions: list[str] = Field(default_factory=list, max_length=4)
+    project_matches: list[ProjectMatch] = Field(default_factory=list, max_length=5)
 
 
 class DimensionEvaluation(BaseModel):
@@ -174,6 +191,13 @@ class ResumeAssessment(DimensionEvaluation):
 
 # ─── Evaluation Schema ─────────────────────────────────────────────────────────
 
+class MatchSummary(BaseModel):
+    evidence_score: int = Field(ge=0, le=100)
+    covered_points: int = Field(ge=0, le=100)
+    verdict: Literal["gate_conflict", "needs_review", "strong", "moderate", "low"]
+    reason: str
+
+
 class EvaluationResult(BaseModel):
     fit_score: int | None = Field(..., ge=0, le=100)
     explanation: list[str] = Field(..., max_length=3)
@@ -182,9 +206,12 @@ class EvaluationResult(BaseModel):
     report: Optional[AnalysisReport] = None
     required_checks: list[RequirementCheck] = Field(default_factory=list)
     common_questions: list[InterviewQuestion] = Field(default_factory=list)
+    match_summary: MatchSummary | None = None
 
     @property
     def needs_review(self) -> bool:
+        if self.match_summary:
+            return self.match_summary.verdict in {"gate_conflict", "needs_review"}
         return any(check.status != "supported" for check in self.required_checks)
 
 
@@ -207,6 +234,11 @@ class CandidateResult(BaseModel):
     preview_available: bool = False
     analysis: Optional[EvaluationResult] = None
     initial_screen: Optional[dict[str, str]] = None
+
+    @property
+    def evidence_score(self) -> int | None:
+        match = self.analysis.match_summary if self.analysis else None
+        return match.evidence_score if match else self.score
 
 
 class ProcessedCandidateRecord(BaseModel):
@@ -245,6 +277,15 @@ class LegacyJobRequirement(BaseModel):
     statement: str
 
 
+def normalize_hard_gates(gates: list[str]) -> list[str]:
+    if not isinstance(gates, list) or any(not isinstance(gate, str) for gate in gates):
+        raise ValueError("岗位硬门槛必须是文字列表。")
+    normalized = list(dict.fromkeys(gate.strip() for gate in gates if gate.strip()))
+    if len(normalized) > 10 or any(len(gate) > 200 for gate in normalized):
+        raise ValueError("岗位硬门槛最多 10 项，每项最多 200 字。")
+    return normalized
+
+
 class SavedJobProfile(BaseModel):
     name: str
     jd_text: str
@@ -254,7 +295,10 @@ class SavedJobProfile(BaseModel):
     updated_at: str
     summary: str = ""
     interview_focus: str = ""
+    hard_gates: list[str] = Field(default_factory=list)
     initial_rules: list[LegacyJobRequirement] | None = None
+
+    _normalize_hard_gates = field_validator("hard_gates", mode="before")(normalize_hard_gates)
 
 
 class SavedJobProfileSummary(BaseModel):
@@ -270,6 +314,9 @@ class SaveJobProfileRequest(BaseModel):
     scoring_schema: ScoringSchema
     summary: str = Field(default="", max_length=2500)
     interview_focus: str = Field(default="", max_length=500)
+    hard_gates: list[str] = Field(default_factory=list)
+
+    _normalize_hard_gates = field_validator("hard_gates", mode="before")(normalize_hard_gates)
 
 
 class SaveJobProfileResponse(BaseModel):

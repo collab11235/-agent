@@ -49,6 +49,7 @@ class SavedJobStore:
         scoring_schema: ScoringSchema,
         summary: str = "",
         interview_focus: str = "",
+        hard_gates: list[str] | None = None,
     ) -> SavedJobProfile:
         key = self._normalize_name(name)
         data = self._load()
@@ -65,6 +66,7 @@ class SavedJobStore:
             updated_at=now,
             summary=summary,
             interview_focus=interview_focus,
+            hard_gates=hard_gates if hard_gates is not None else [],
         )
         data[key] = profile.model_dump()
         self._write(data)

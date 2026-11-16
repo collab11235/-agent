@@ -54,17 +54,24 @@ export interface AnalysisTheme {
 
 export interface Evaluation {
   fit_score: number | null
-  dimensions: ({ name: string; score: number; reason: string } & Citation)[]
+  dimensions: ({ name: string; score: number; reason: string; gap?: string } & Citation)[]
   rubric: ScoringDimension[]
   required_checks?: RequirementCheck[]
   common_questions?: InterviewQuestion[]
+  match_summary?: { evidence_score: number; covered_points?: number; verdict: MatchVerdict; reason: string } | null
   report?: {
     summary: string
     observations: ({ label: string; finding: string; limit: string } & Citation)[]
     questions: InterviewQuestion[]
     candidate_questions?: string[]
+    project_matches?: ({
+      title: string; relation: 'direct' | 'transferable' | 'gap'
+      relevance: string; gap: string; requirements: string[]
+    } & Citation)[]
   }
 }
+
+export type MatchVerdict = 'gate_conflict' | 'needs_review' | 'strong' | 'moderate' | 'low'
 
 export interface Citation {
   evidence: string
@@ -75,6 +82,7 @@ export interface RequirementCheck extends Citation {
   requirement: string
   status: 'supported' | 'partial' | 'missing' | 'conflict'
   reason: string
+  hard_gate?: boolean
 }
 
 export interface InterviewQuestion extends Citation {
@@ -192,10 +200,12 @@ export interface ScoringDimension {
   label: string
   description: string
   max_points: number
+  anchors?: string[]
 }
 
 export interface ScoringSchema {
   dimensions: ScoringDimension[]
+  generation_source?: 'ai' | 'fallback' | null
 }
 
 export interface SavedJobSummary {
@@ -213,6 +223,7 @@ export interface SavedJobProfile {
   updated_at: string
   summary?: string
   interview_focus?: string
+  hard_gates?: string[]
   initial_rules?: ScreeningRule[] | null
 }
 

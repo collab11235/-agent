@@ -1,5 +1,6 @@
 """Render a candidate report directly in the MCP text response."""
 import re
+from agents.match_summary import MATCH_LABELS
 
 from models.report_presentation import QUESTION_SOURCES, group_questions, question_details, question_follow_ups
 from models.schemas import InterviewQuestion
@@ -29,7 +30,10 @@ def report_text(result: dict, ranked: list[dict]) -> str:
         lines.append("本次没有生成评分报告。")
     for row in ranked:
         score = row["score"]
-        if score is None:
+        match = row.get("match_summary") or (row.get("analysis") or {}).get("match_summary")
+        if match:
+            rating = f"证据分 {match['evidence_score']}/100 · {MATCH_LABELS[match['verdict']]}"
+        elif score is None:
             rating = "评分暂缓 · 必备项待核验"
         else:
             level = "高度匹配" if score >= 80 else "中度匹配" if score >= 60 else "低度匹配"
@@ -37,6 +41,12 @@ def report_text(result: dict, ranked: list[dict]) -> str:
         lines.extend([f"### {_line(row['name'])} · {rating}", ""])
         analysis = row.get("analysis") or {}
         report = analysis.get("report") or {}
+        if match:
+            lines.append(_line(match["reason"]))
+        for project in report.get("project_matches") or []:
+            lines.append(f"- **{_line(project['title'])}**｜{_line(project['relevance'])}")
+            if project.get("gap"):
+                lines.append(f"  - 项目差距｜{_line(project['gap'])}")
         if report.get("summary"):
             lines.extend(["**候选人亮点与差距**", _line(report["summary"], 420), ""])
         for item in report.get("observations") or []:

@@ -282,7 +282,7 @@ export const ProgressDashboard: React.FC<Props> = ({ sessionId, totalFiles, star
                   </p>
                   <StageBar stage={c.stage} />
                 </div>
-                <ScoreBadge score={c.score} />
+                <ScoreBadge score={c.analysis?.match_summary?.evidence_score ?? c.score} />
               </div>
 
               {/* Error message */}

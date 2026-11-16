@@ -21,6 +21,8 @@ export default function App() {
   const [tab, setTab] = useState<'resume' | 'job' | 'history' | 'settings'>('resume')
   const [saved, setSaved] = useState<SavedJobSummary[]>([])
   const [jobFocus, setJobFocus] = useState('')
+  const [jobHardGates, setJobHardGates] = useState<string[]>([])
+  const [overrideHardGates, setOverrideHardGates] = useState(false)
   const [savedJobName, setSavedJobName] = useState('')
   const [loadError, setLoadError] = useState('')
   const [loadingJob, setLoadingJob] = useState(false)
@@ -39,12 +41,14 @@ export default function App() {
     if (tab === 'resume') void listSavedJobs().then(setSaved).catch(() => setLoadError('岗位列表暂不可用。'))
   }, [tab])
 
-  const handleJDParsed = (text: string, structured: JDStructured, schema: ScoringSchema, name = '', focus = '') => {
+  const handleJDParsed = (text: string, structured: JDStructured, schema: ScoringSchema, name = '', focus = '', gates: string[] = [], override = false) => {
     setJdText(text)
     setJdStructured(structured)
     setScoringSchema(schema)
     setSavedJobName(name)
     setJobFocus(focus)
+    setJobHardGates(gates)
+    setOverrideHardGates(override)
     // Do NOT auto-advance — user reviews schema and clicks "Proceed"
   }
 
@@ -81,6 +85,8 @@ export default function App() {
     setTotalFiles(0)
     setSavedJobName('')
     setJobFocus('')
+    setJobHardGates([])
+    setOverrideHardGates(false)
   }
 
   const handleNewSearch = async () => {
@@ -153,7 +159,7 @@ export default function App() {
                     setLoadingJob(true)
                     try {
                       const job = await getSavedJob(name)
-                      handleJDParsed(job.jd_text, job.structured, job.scoring_schema, job.name, job.interview_focus)
+                      handleJDParsed(job.jd_text, job.structured, job.scoring_schema, job.name, job.interview_focus, job.hard_gates)
                       setStep('upload')
                     } catch { setLoadError('加载岗位失败，请重试。') }
                     finally { setLoadingJob(false) }
@@ -176,6 +182,8 @@ export default function App() {
             jdText={jdText}
             scoringSchema={scoringSchema}
             interviewFocus={jobFocus}
+            hardGates={jobHardGates}
+            overrideHardGates={overrideHardGates}
             savedJobName={savedJobName}
             onBack={() => setTab('job')}
             onProcessingStarted={handleProcessingStarted}

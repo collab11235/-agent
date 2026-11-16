@@ -8,6 +8,8 @@ interface Props {
   jdText: string
   scoringSchema: ScoringSchema
   interviewFocus: string
+  hardGates: string[]
+  overrideHardGates: boolean
   savedJobName?: string
   onBack: () => void
   onProcessingStarted: (sessionId: string, totalFiles: number, skipped: string[]) => void
@@ -17,6 +19,8 @@ export const ResumeUpload: React.FC<Props> = ({
   jdText,
   scoringSchema,
   interviewFocus,
+  hardGates,
+  overrideHardGates,
   savedJobName,
   onBack,
   onProcessingStarted,
@@ -50,7 +54,7 @@ export const ResumeUpload: React.FC<Props> = ({
     setLoading(true)
     setError(null)
     try {
-      const res = await processResumes(jdText, files, scoringSchema, savedJobName, interviewFocus, focus.trim())
+      const res = await processResumes(jdText, files, scoringSchema, savedJobName, interviewFocus, focus.trim(), overrideHardGates ? hardGates : undefined)
       onProcessingStarted(res.session_id, res.total_files, res.skipped || [])
     } catch (e) {
       const detail = isAxiosError(e) ? e.response?.data?.detail : null
@@ -128,6 +132,12 @@ export const ResumeUpload: React.FC<Props> = ({
             <h2 className="work-heading">本次核验</h2>
             <p className="work-muted">岗位必备项会在每位候选人的报告里逐项展示。</p>
           </div></div>
+          <div>
+            <h3 className="text-sm font-medium">已确认硬门槛</h3>
+            {hardGates.length
+              ? <ul className="work-muted list-disc pl-5">{hardGates.map(gate => <li key={gate}>{gate}</li>)}</ul>
+              : <p className="work-muted">未设置</p>}
+          </div>
           {interviewFocus && <p className="work-muted whitespace-pre-wrap">岗位面试重点　{interviewFocus}</p>}
           <label className="block text-sm">本轮重点（可选，仅用于追问）
             <textarea className="work-input mt-1 block w-full" maxLength={500} rows={3}

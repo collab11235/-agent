@@ -184,7 +184,7 @@ async def query_analysis(session_id: str, *, as_report: bool) -> dict[str, Any]:
         if not (row.get("analysis") or {}).get("report"):
             continue
         candidate_id = str(UUID(row["candidate_id"]))
-        record = {"file_name": row["file_name"], "score": row["score"],
+        record = {"file_name": row["file_name"], "score": row["score"], "match_summary": row["analysis"].get("match_summary"),
                   "name": names.get(row["file_name"]) or row.get("name") or row["file_name"],
                   "report": f"{origin()}/api/resumes/report/{session_id}/{candidate_id}.html",
                   "download": f"{origin()}/api/resumes/report/{session_id}/{candidate_id}.docx"}

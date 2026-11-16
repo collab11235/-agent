@@ -1,3 +1,5 @@
+import re
+
 from models.schemas import AnalysisReport, AnalysisTheme, DimensionEvaluation, DimensionScore, ScoringDimension, ScoringSchema
 
 PRESETS = {
@@ -11,6 +13,38 @@ PRESETS = {
     ],
 }
 THEME_TITLES = {"general": "通用简历分析", "delivery": "独立交付", "impact": "业务成果"}
+SCORE_RANGE = re.compile(r"^\d+(?:[–-]\d+)?\s*分\s*[：:]\s*")
+
+
+def score_example_ranges(max_points: int) -> list[tuple[str, int]]:
+    ranges = [("0 分", 0)]
+    for tier in range(1, 5):
+        lower, upper = (tier - 1) * max_points // 4 + 1, tier * max_points // 4
+        if lower <= upper:
+            label = f"{lower} 分" if lower == upper else f"{lower}–{upper} 分"
+            ranges.append((label, tier))
+    return ranges
+
+
+def generate_score_examples(dimension: ScoringDimension, max_points: int) -> list[str]:
+    criteria = [
+        "简历未提供可核对的相关证据。",
+        "简历提到相关技能或场景，具体应用和本人职责仍需核实。",
+        "简历给出实际任务或案例，能证明部分岗位要求。",
+        "能核对本人负责的关键环节，职责或复杂度与岗位要求接近。",
+        "证据覆盖该维度的核心要求，明确交付结果、验收成果或其他可核对的产出。",
+    ]
+    previous = score_example_ranges(dimension.max_points)
+    if len(dimension.anchors) == 5:
+        criteria = [SCORE_RANGE.sub("", anchor.strip()).strip() or default
+                    for anchor, default in zip(dimension.anchors, criteria)]
+    elif len(dimension.anchors) == len(previous) and all(
+        anchor.startswith(f"{label}：") for anchor, (label, _) in zip(dimension.anchors, previous)
+    ):
+        for anchor, (label, tier) in zip(dimension.anchors, previous):
+            criteria[tier] = anchor[len(label) + 1:] or criteria[tier]
+    return [f"{label}：{criteria[tier][:200 - len(label) - 1]}"
+            for label, tier in score_example_ranges(max_points)]
 
 
 def theme_title(theme: AnalysisTheme) -> str:
@@ -44,7 +78,15 @@ def build_rubric(base: ScoringSchema, theme: AnalysisTheme) -> ScoringSchema:
     order = sorted(range(len(dims)), key=lambda i: -quotients[i][1])
     for i in order[:65 - sum(weights)]:
         weights[i] += 1
-    result = [d.model_copy(update={"max_points": w}) for d, w in zip(dims, weights)]
+    result = []
+    for dimension, weight in zip(dims, weights):
+        anchors = dimension.anchors
+        ranges = score_example_ranges(dimension.max_points)
+        if len(anchors) == len(ranges) and all(
+            anchor.startswith(f"{label}：") for anchor, (label, _) in zip(anchors, ranges)
+        ):
+            anchors = generate_score_examples(dimension, weight)
+        result.append(dimension.model_copy(update={"max_points": weight, "anchors": anchors}))
     for name, label, description, weight in extra:
         name = f"theme_{name}"
         while name in used:
