@@ -37,9 +37,10 @@ function ReassessmentDetails({ draft, selected, onToggle }: {
   </div>
 }
 
-export function InterviewReassessment({ batchId, candidateId, analysis, initial, onBusyChange }: {
+export function InterviewReassessment({ batchId, candidateId, analysis, initial, onBusyChange, onConfirmed }: {
   batchId: string; candidateId: string; analysis: Evaluation; initial?: InterviewRecord
   onBusyChange: (busy: boolean) => void
+  onConfirmed?: () => void
 }) {
   const [record, setRecord] = useState(initial ?? emptyRecord)
   const [exchanges, setExchanges] = useState(() => initial?.draft?.exchanges ?? initial?.confirmed?.exchanges ?? [emptyExchange])
@@ -90,7 +91,10 @@ export function InterviewReassessment({ batchId, candidateId, analysis, initial,
       setExchanges(next.draft?.exchanges ?? next.confirmed?.exchanges ?? exchanges)
       setDirty(false)
       setSelected([])
-      if (action === 'confirm') setMessage('面试复评已确认并保存。')
+      if (action === 'confirm') {
+        setMessage('面试复评已确认，历史看板会使用当前分。')
+        onConfirmed?.()
+      }
     } catch (error) {
       const detail = isAxiosError(error) ? error.response?.data?.detail : null
       setMessage(typeof detail === 'string' ? detail : '面试复评操作失败，请稍后重试。')

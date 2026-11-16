@@ -1,16 +1,18 @@
 import { useEffect, useState } from 'react'
 import { isAxiosError } from 'axios'
 import { deleteHistoryBatch, downloadHistoryReports, getHistoryBatch, getHistoryReportUrl, listHistory, updateHistoryBatch } from '../api/client'
-import type { BatchCounts, BatchDetail, BatchStatus, BatchSummary, Stage, WSResultMsg } from '../types'
+import type { BatchCounts, BatchDetail, BatchStatus, BatchSummary, HistoryCandidate, Stage, WSResultMsg } from '../types'
 import { CandidateReviewDialog } from './CandidateReviewDialog'
 import { matchVerdictLabels } from './CandidateBrief'
+import { HistoryCandidateIndex, HistoryScore, outcomeLabels, type CandidateFilters } from './HistoryCandidateIndex'
 
 const statusLabels: Record<BatchStatus, string> = { pending: '待处理', reviewed: '已复核', archived: '已归档' }
 const resultLabels: Partial<Record<Stage, string>> = { done: '已评分', review: '待复核', filtered: '初筛未通过', error: '处理失败', skipped: '已跳过' }
 const groups: { key: keyof BatchCounts; label: string; color: string }[] = [
-  { key: 'passed', label: '适合进一步面试', color: '#20976a' },
-  { key: 'scored', label: '其他已评分', color: '#5375de' },
-  { key: 'review', label: '待复核', color: '#ce9237' },
+  { key: 'passed', label: '高分可推进', color: '#20976a' },
+  { key: 'scored', label: '其他可推进', color: '#5375de' },
+  { key: 'review', label: '优先复核', color: '#ce9237' },
+  { key: 'information_needed', label: '资料待补', color: '#9c80c9' },
   { key: 'filtered', label: '初筛未通过', color: '#c85e69' },
   { key: 'other', label: '失败或跳过', color: '#8795a8' },
 ]
@@ -75,8 +77,9 @@ function HistoryReports({ batch, onReview }: { batch: BatchDetail; onReview: (ca
   const exportable = batch.candidates.filter(candidate => candidate.analysis?.report).map(candidate => candidate.candidate_id)
   const selected = exportable.filter(id => selection.includes(id))
   const allSelected = exportable.length > 0 && selected.length === exportable.length
-  const scored = batch.candidates.filter(candidate => candidate.score != null)
-  const unscored = batch.candidates.filter(candidate => candidate.score == null)
+  const scoreOf = (candidate: WSResultMsg['result']) => candidate.outcome?.current_score ?? candidate.analysis?.match_summary?.evidence_score ?? candidate.score
+  const scored = batch.candidates.filter(candidate => scoreOf(candidate) != null)
+  const unscored = batch.candidates.filter(candidate => scoreOf(candidate) == null)
 
   async function download() {
     setDownloading(true)
@@ -109,7 +112,7 @@ function HistoryReports({ batch, onReview }: { batch: BatchDetail; onReview: (ca
         onClick={() => void download()}>{downloading ? '正在打包…' : `下载 ZIP（${selected.length} 份）`}</button>
     </div>}
     {downloadError && <p role="alert" className="work-muted">报告下载失败，请重新下载或打开单人报告确认该报告可读取。</p>}
-    {([['已评分 · 按分数降序', scored], ['需核实、门槛冲突或未评分', unscored]] as const).map(([label, candidates]) => candidates.length > 0 &&
+    {([['按当前分降序', scored], ['未生成评分', unscored]] as const).map(([label, candidates]) => candidates.length > 0 &&
       <div className="space-y-2" key={label}>
         <h3 className="font-medium">{label}（{candidates.length} 人）</h3>
         <div className="overflow-x-auto"><table className="work-table" aria-label={label}>
@@ -124,8 +127,10 @@ function HistoryReports({ batch, onReview }: { batch: BatchDetail; onReview: (ca
                   const checked = event.target.checked
                   setSelection(current => checked ? [...current, id] : current.filter(value => value !== id))
                 }} />}</td>}
-              <td>{name}</td><td>{candidate.analysis?.match_summary?.evidence_score ?? candidate.score ?? '—'}</td>
-              <td>{candidate.analysis?.match_summary
+              <td>{name}</td><td>{candidate.outcome ? <HistoryScore outcome={candidate.outcome} /> : scoreOf(candidate) ?? '—'}</td>
+              <td>{candidate.outcome
+                ? <><strong>{outcomeLabels[candidate.outcome.status]}</strong><p className="work-muted">{candidate.outcome.reason}</p></>
+                : candidate.analysis?.match_summary
                 ? <><strong>{matchVerdictLabels[candidate.analysis.match_summary.verdict]}</strong>
                   <p className="work-muted">{candidate.analysis.match_summary.reason}</p></>
                 : candidate.screening_reason || candidate.error || resultLabels[candidate.stage] || '未评分'}</td>
@@ -146,15 +151,20 @@ function HistoryReports({ batch, onReview }: { batch: BatchDetail; onReview: (ca
 export function HistoryDashboard() {
   const [data, setData] = useState<Awaited<ReturnType<typeof listHistory>> | null>(null)
   const [search, setSearch] = useState('')
+  const [startDate, setStartDate] = useState('')
+  const [endDate, setEndDate] = useState('')
   const [status, setStatus] = useState<BatchStatus | ''>('')
+  const [index, setIndex] = useState<CandidateFilters | null>(null)
+  const [revision, setRevision] = useState(0)
   const [detail, setDetail] = useState<BatchDetail | null>(null)
   const [draft, setDraft] = useState<BatchSummary | null>(null)
-  const [review, setReview] = useState<WSResultMsg['result'] | null>(null)
+  const [review, setReview] = useState<{ batchId: string; candidate: WSResultMsg['result'] } | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
 
   async function refresh() {
     setData(await listHistory())
+    setRevision(n => n + 1)
   }
   useEffect(() => {
     let live = true
@@ -171,34 +181,64 @@ export function HistoryDashboard() {
     finally { setBusy(false) }
   }
 
-  const rows = (data?.batches || []).filter(b => (!status || b.status === status) &&
-    [b.title, b.role, b.theme].some(value => value.toLowerCase().includes(search.trim().toLowerCase())))
+  function openIndex(row: BatchSummary, filters: CandidateFilters) {
+    setIndex({ job: row.job_name, jd: row.jd_version, ...filters })
+    setDraft(null)
+    setDetail(null)
+  }
+  function openCandidate(entry: HistoryCandidate) {
+    void act(async () => {
+      const batch = await getHistoryBatch(entry.batch_id)
+      const candidate = batch.candidates.find(c => c.candidate_id === entry.candidate_id)
+      if (candidate) setReview({ batchId: batch.id, candidate })
+    })
+  }
+
+  const searchTokens = search.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const rows = (data?.batches || []).filter(b => {
+    const day = new Date(b.created_at).toLocaleDateString('sv-SE')
+    return (!status || b.status === status) && (!startDate || day >= startDate) && (!endDate || day <= endDate)
+      && searchTokens.every(token => [b.title, b.job_name, b.role, b.theme, b.note, b.jd_version, day].join(' ').toLowerCase().includes(token))
+  })
 
   return <section className="work-page space-y-4">
     <div><h1 className="work-title">历史看板</h1><p className="work-muted">找回报告、评分和批次使用的配置。</p></div>
+    <nav aria-label="历史查看方式" className="flex flex-wrap gap-2">
+      <button className={`work-button ${index === null ? 'work-primary' : ''}`} onClick={() => setIndex(null)}>批次记录</button>
+      <button className={`work-button ${index !== null ? 'work-primary' : ''}`} onClick={() => { setIndex({}); setDraft(null); setDetail(null) }}>按岗位看候选人</button>
+    </nav>
     {message && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{message}
       <button className="ml-2 underline" onClick={() => void act(refresh)}>重试</button></p>}
     {!data && !message && <p role="status" className="work-muted">正在加载历史记录…</p>}
-    {data && <>
+    {index && <HistoryCandidateIndex initial={index} revision={revision} onReview={openCandidate} />}
+    {data && index === null && <>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {([['分析批次', data.stats.batches], ['简历总数', data.stats.total], ['适合进一步面试', data.stats.passed], ['需关注人数', data.stats.review]] as const)
+        {([['分析批次', data.stats.batches], ['简历总数', data.stats.total], ['可推进', data.stats.advance], ['优先复核', data.stats.review]] as const)
           .map(([label, value]) => <div className="work-card" key={label}><p className="work-muted">{label}</p><strong className="text-3xl">{value}</strong></div>)}
       </div>
       <Charts rows={data.batches} stats={data.stats} />
       <section className="work-card space-y-3">
         <h2 className="work-heading">批次记录</h2>
         <div className="flex flex-wrap gap-2">
-          <input className="work-input flex-1 min-w-48" type="search" aria-label="搜索批次" placeholder="搜索批次、岗位或主题" value={search} onChange={e => setSearch(e.target.value)} />
+          <input className="work-input flex-1 min-w-48" type="search" aria-label="搜索批次" placeholder="批次、岗位、日期或备注" value={search} onChange={e => setSearch(e.target.value)} />
           <select className="work-input" aria-label="筛选批次状态" value={status} onChange={e => setStatus(e.target.value as BatchStatus | '')}>
             <option value="">全部状态</option>
             {Object.entries(statusLabels).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
           </select>
+          <input className="work-input" type="date" aria-label="批次开始日期" value={startDate} onChange={e => setStartDate(e.target.value)} />
+          <input className="work-input" type="date" aria-label="批次结束日期" value={endDate} onChange={e => setEndDate(e.target.value)} />
         </div>
         {!rows.length ? <p className="work-muted py-3">没有符合条件的历史批次。</p> : <div className="overflow-x-auto"><table className="work-table">
           <thead><tr><th>批次</th><th>主题</th><th>人数</th><th>用时</th><th>状态</th><th>管理</th></tr></thead>
           <tbody>{rows.map(row => <tr key={row.id}>
             <td><strong>{row.title}</strong><p className="work-muted">{formatDate(row.created_at)}</p></td>
-            <td>{row.theme}</td><td>{row.total}</td><td>{formatDuration(row.elapsed)}</td><td>{statusLabels[row.status]}</td>
+            <td>{row.job_name}<p className="work-muted">{row.jd_known ? `JD ${row.jd_version.slice(0, 8)}` : '未保存 JD'}</p></td><td>{row.total}
+              <div className="flex flex-wrap gap-2 text-xs">
+                <button className="text-blue-800 underline" onClick={() => openIndex(row, { band: 'high' })}>高分 {row.counts.high}</button>
+                <button className="text-blue-800 underline" onClick={() => openIndex(row, { status: 'advance' })}>可推进 {row.counts.advance}</button>
+                <button className="text-blue-800 underline" onClick={() => openIndex(row, { status: 'priority_review' })}>优先复核 {row.counts.review}</button>
+              </div>
+            </td><td>{formatDuration(row.elapsed)}</td><td>{statusLabels[row.status]}</td>
             <td><div className="flex gap-2">
               <button className="work-button" disabled={busy} onClick={() => void act(async () => { setDetail(await getHistoryBatch(row.id)); setDraft(null) })}>查看</button>
               <button className="work-button" disabled={busy} onClick={() => { setDraft(row); setDetail(null) }}>编辑</button>
@@ -241,13 +281,17 @@ export function HistoryDashboard() {
         {detail.configuration.round_focus && <p className="work-muted mt-2">本轮重点　{detail.configuration.round_focus}</p>}
         <ul className="mt-2 text-sm">{detail.configuration.scoring_schema?.dimensions.map(d => <li key={d.name}>{d.label} · {d.max_points} 分</li>)}</ul>
       </details>
-      <HistoryReports key={detail.id} batch={detail} onReview={setReview} />
+      <HistoryReports key={detail.id} batch={detail} onReview={candidate => setReview({ batchId: detail.id, candidate })} />
     </section>}
-    {detail && review?.analysis && <CandidateReviewDialog batchId={detail.id}
-      candidateId={review.candidate_id} name={review.name || review.file_name} analysis={review.analysis}
+    {review?.candidate.analysis && <CandidateReviewDialog batchId={review.batchId}
+      candidateId={review.candidate.candidate_id} name={review.candidate.name || review.candidate.file_name} analysis={review.candidate.analysis}
+      onConfirmed={() => void act(async () => {
+        await refresh()
+        if (detail?.id === review.batchId) setDetail(await getHistoryBatch(review.batchId))
+      })}
       onClose={() => setReview(null)} onSaved={saved => {
-        setDetail(current => current?.id === detail.id ? {
-          ...current, candidate_reviews: { ...current.candidate_reviews, [review.candidate_id]: saved },
+        setDetail(current => current?.id === review.batchId ? {
+          ...current, candidate_reviews: { ...current.candidate_reviews, [review.candidate.candidate_id]: saved },
         } : current)
       }}
     />}

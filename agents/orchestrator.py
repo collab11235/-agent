@@ -19,6 +19,7 @@ from models.schemas import CandidateResult, ProcessedCandidateRecord, ResumeStru
 from agents.resume_agent import resume_graph, ResumeState
 from server.ws.manager import manager
 from server.storage.history import save_batch
+from server.history_view import current_outcome
 
 logger = get_logger(__name__)
 settings = get_settings()
@@ -114,6 +115,7 @@ def _build_initial_state(
     jd_dict: dict[str, Any],
     scoring_schema_dict: dict[str, Any],
     file_hash: str = "",
+    force_reanalysis: bool = False,
 ) -> ResumeState:
     return ResumeState(
         file_name=file_name,
@@ -124,6 +126,8 @@ def _build_initial_state(
         candidate_id=candidate_id,
         jd_structured=jd_dict,
         scoring_schema=scoring_schema_dict,
+        force_reanalysis=force_reanalysis,
+        model_access_failed=False,
         raw_text=None,
         source_parts=[],
         parse_method="primary",
@@ -147,6 +151,8 @@ async def _process_single_resume(
     scoring_schema_dict: dict[str, Any],
     semaphore: asyncio.Semaphore,
     file_hash: str = "",
+    force_reanalysis: bool = False,
+    model_blocked: asyncio.Event | None = None,
 ) -> ProcessedCandidateRecord:
     """Run the LangGraph pipeline for one resume under the concurrency semaphore."""
     async with semaphore:
@@ -164,11 +170,16 @@ async def _process_single_resume(
 
         initial_state = _build_initial_state(
             file_path, file_name, file_type, session_id, candidate_id,
-            jd_dict, scoring_schema_dict, file_hash
+            jd_dict, scoring_schema_dict, file_hash, force_reanalysis=force_reanalysis,
         )
 
         try:
-            final_state = await resume_graph.ainvoke(initial_state)
+            if model_blocked is not None and model_blocked.is_set():
+                final_state = {**initial_state, "stage": "error", "error": "本批模型权限异常，未提交分析。权限恢复后请重试此文件。"}
+            else:
+                final_state = await resume_graph.ainvoke(initial_state)
+                if model_blocked is not None and final_state.get("model_access_failed"):
+                    model_blocked.set()
         except Exception as e:
             logger.error("graph_invocation_error", file=file_name, error=str(e))
             final_state = {**initial_state, "stage": "error", "error": "处理简历时出错，请重试。"}
@@ -208,9 +219,9 @@ def _state_to_record(state: dict, candidate_id: str, file_name: str) -> Processe
     if state.get("error") and stage != "done":
         stage = "error"
 
-    return ProcessedCandidateRecord(
-        candidate=CandidateResult(
+    candidate = CandidateResult(
             candidate_id=candidate_id,
+            resume_fingerprint=state.get("file_hash") or None,
             file_name=file_name,
             name=name,
             email=personal.get("email"),
@@ -224,7 +235,10 @@ def _state_to_record(state: dict, candidate_id: str, file_name: str) -> Processe
             screening_outcome="error" if stage == "error" else state.get("screening_outcome", "ranked"),
             screening_reason=state.get("screening_reason"),
             preview_available=state.get("file_type") == "pdf" and stage != "skipped",
-        ),
+    )
+    candidate.outcome = current_outcome(candidate.model_dump())
+    return ProcessedCandidateRecord(
+        candidate=candidate,
         resume_structured=ResumeStructured.model_validate(resume if isinstance(resume, dict) else {}),
     )
 
@@ -252,6 +266,8 @@ async def run_pipeline(
     jd_dict: dict[str, Any],
     scoring_schema_dict: dict[str, Any],
     configuration_snapshot: dict | None = None,
+    *,
+    force_reanalysis: bool = False,
 ) -> None:
     """
     Process all resumes concurrently (up to MAX_CONCURRENCY at once).
@@ -303,6 +319,7 @@ async def run_pipeline(
             unique_files.append((file_path, file_name, file_type, file_hash))
 
     tasks = []
+    model_blocked = asyncio.Event()
     candidate_ids = []
     for file_path, file_name, file_type, file_hash in unique_files:
         candidate_id = str(uuid.uuid4())
@@ -310,7 +327,8 @@ async def run_pipeline(
         track_progress(session_id, candidate_id, "queued", file_name)
         task = _process_single_resume(
             file_path, file_name, file_type, session_id, candidate_id,
-            jd_dict, scoring_schema_dict, _worker_limit, file_hash
+            jd_dict, scoring_schema_dict, _worker_limit, file_hash, force_reanalysis=force_reanalysis,
+            model_blocked=model_blocked,
         )
         tasks.append(task)
 

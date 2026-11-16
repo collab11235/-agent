@@ -5,6 +5,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from models.schemas import CandidateResult, SessionInfo
+from server.history_view import batch_group, history_candidates, outcome_counts
 from server.storage.configuration import connection
 
 
@@ -57,23 +58,32 @@ def _serialize(row):
 
 
 def list_batches():
+    rows = list_candidate_batches()
+    stats = {"batches": len(rows), "total": sum(r["total"] for r in rows)}
+    summaries = []
+    for row in rows:
+        summary = {key: val for key, val in row.items() if key not in {"configuration", "candidates", "interview_reviews"}}
+        summary["counts"] = outcome_counts(history_candidates(row))
+        summaries.append({**summary, **batch_group(row)})
+    for key in outcome_counts([]):
+        stats[key] = sum(row["counts"][key] for row in summaries)
+    return {"batches": summaries, "stats": stats}
+
+
+def list_candidate_batches():
     with connection() as conn:
         _initialize(conn)
-        total, files, passed, scored, review, filtered, other = conn.execute("""
-            SELECT count(*), coalesce(sum((details->>'total')::int), 0),
-                coalesce(sum((details->'counts'->>'passed')::int), 0),
-                coalesce(sum((details->'counts'->>'scored')::int), 0),
-                coalesce(sum((details->'counts'->>'review')::int), 0),
-                coalesce(sum((details->'counts'->>'filtered')::int), 0),
-                coalesce(sum((details->'counts'->>'other')::int), 0)
-            FROM hopewise_analysis_history
-        """).fetchone()
-        rows = conn.execute("""SELECT id, created_at, details - 'candidates' - 'configuration' - 'candidate_reviews' - 'interview_reviews'
+        rows = conn.execute("""SELECT id, created_at, (details - 'candidates' - 'candidate_reviews') ||
+            jsonb_build_object('candidates', COALESCE((
+                SELECT jsonb_agg((candidate - 'analysis') || jsonb_build_object(
+                    'has_report', COALESCE(candidate#>'{analysis,report}' <> 'null'::jsonb, false),
+                    'analysis', CASE WHEN jsonb_typeof(candidate->'analysis') = 'object'
+                        THEN (candidate->'analysis') - 'report' - 'common_questions' - 'customer_checks'
+                        ELSE NULL END))
+                FROM jsonb_array_elements(details->'candidates') AS candidate
+            ), '[]'::jsonb))
             FROM hopewise_analysis_history ORDER BY created_at DESC, id DESC""").fetchall()
-    return {"batches": [_serialize(row) for row in rows], "stats": {
-        "batches": total, "total": files, "passed": passed, "scored": scored,
-        "review": review, "filtered": filtered, "other": other,
-    }}
+    return [_serialize(row) for row in rows]
 
 
 def get_batch(key: UUID):

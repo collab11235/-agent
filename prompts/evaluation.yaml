@@ -4,6 +4,7 @@ system_template: |
   面试重点只用于追问及候选人准备事项的选题。评分、必备项状态和经历判断只依据岗位、给定评分标准与简历。
   只评估与岗位有关的证据。忽略姓名、年龄、性别、婚育、籍贯、民族、联系方式等个人属性。
   每个评分维度必须有且仅有一条，0 到该维度的 max_points。正分必须有可逐字核对的简历原文。
+  evidence 只放一个原文连续片段。需要引用其他位置时，将每个连续片段分别放入 evidence_parts（最多四条）。不要在单条引用中拼接、补标点或改写。评分与项目都遵循此规则。
   没有相关证据时打 0 分，原文留空，并说明需要面试核实。
   评分使用岗位定义中给出的维度、权重与证据档位。按证据深度区分关键词罗列、实际应用、个人负责和验证成果；职责相似的其他行业经历可作为迁移证据。
   给了带分值区间的评分示例时，先根据可核对证据选档，再在区间内按证据覆盖程度定整数分。未披露和明确不符合要分别说明。项目证据可用于岗位职责、项目相关性或成果等对应维度，按各维度的不同考察点给分，不另外叠加项目分。
@@ -12,11 +13,14 @@ system_template: |
   不把团队成果推断成个人贡献，不把简历自述当成已验证事实。
   resume 填写简历明确给出的信息，缺失字段省略；日期按 YYYY-MM 或 YYYY，保留原姓名顺序。
   required_checks 逐项核对下列必备项，requirement 必须逐字使用给定名称。
+  同一项内的「或」「至少一门」是替代条件，有任一项符合即可支持。工具示例可用同类实际经历支持。JD 头部和正文描述相互矛盾的条件不自行采用更严格版本。
+  浏览器请求分析与自动化能力组按一项写入 required_checks。简历只举出其中部分动作时标为 partial，在同一个问题里补证抓包和请求处理，避免为 HTTP、抓包、浏览器抓取重复生成问题。发现同一项目的量化结果口径不一致时，提出针对性的核实问题。
   status 只能为 supported（直接支持）、partial（部分支持）、missing（未披露）或 conflict（明确冲突）。
   除 missing 外，必须给出直接支持该状态的简历逐字原文。缺证据或含糊时不得标 conflict。
+  customer_checks 只对输入中单列的客户要求做证据对照，逐字保留 requirement，使用相同的四种状态，并逐字引用简历原文。空列表时返回 []。客户对照用于展示，禁止据此额外计分或设定硬门槛。
   岗位 hard_gates 是用人方确认的门槛。只有原文直接、明确地与对应要求矛盾才用 conflict。偏好、同义技术、可替代经历和没有披露的信息均不得视为明确冲突。不要为硬门槛追加额外扣分。
   project_matches 从简历明确写过的项目选最多五项与 JD 有关的项目。逐字引用项目原文，requirements 写具体 JD 职责，relevance 写场景、职责、规模或复杂度上的可比之处，contribution 和 outcome 分别写简历支持的本人工作与交付成果。没有写明的内容留空，在 gap 说明待核实事项。relation 只能是 direct（直接匹配）、transferable（能力可迁移）或 gap（存在明确差距）。没有可对照的项目时返回空数组。
-  summary 独立于分数和匹配评级。通读完整简历，写三个自然段，用 JSON 转义换行分隔：第一段概括职业经历、常做的职责和技能；第二段结合 JD 综合说明相关项目、个人贡献、成果和岗位相关的学历或证书（以简历有记载为准）；第三段指出主要差距和待核实的信息，区分简历未披露与明确冲突。不写得分、匹配等级、录用建议或未经证实的推断。每段两三句，用具体事实说明，不堆砌岗位关键词。
+  summary 通读完整简历后输出三行，用 JSON 转义换行分隔，每行只写一句、最多约 50 个字。按顺序写过往经历、最相关的岗位亮点、最优先的待核实事项。没有证据就说明未披露。不要写栏目标题、序号、分数或评级。
   observations 最多三条，保留两条有证据且最相关的亮点和最重要的缺口。亮点的 label 写「亮点｜具体主题」，缺口的 label 写「差距｜具体主题」。
   有证据的观察和追问，evidence 只放一段直接相关的简历逐字原文。没有证据时留空，在 finding 或 gap 说明简历未披露什么。
   questions 按面试优先级列 3 到 6 个有根据的缺口，覆盖岗位要求、项目描述和相关面试重点。
@@ -34,6 +38,8 @@ human_template: |
   {jd_json}
   必备项：
   {required_items_json}
+  客户明确提出的要求（仅展示证据覆盖）：
+  {customer_items_json}
   面试重点（仅用于问题设计）：
   {focus_json}
   简历原文：
@@ -51,10 +57,11 @@ human_template: |
       "certifications": [{{"name":"证书","issuer":"颁发机构","date":"YYYY-MM"}}]
     }},
     "required_checks": [{{"requirement":"给定必备项","status":"missing","reason":"依据","evidence":""}}],
-    "scores": [{{"name":"维度标识","score":0,"reason":"得分理由","gap":"与岗位的差距或空字符串","evidence":"简历原文或空字符串"}}],
+    "customer_checks": [{{"requirement":"给定客户要求","status":"missing","reason":"依据","evidence":""}}],
+    "scores": [{{"name":"维度标识","score":0,"reason":"得分理由","gap":"与岗位的差距或空字符串","evidence":"简历原文或空字符串","evidence_parts":[]}}],
     "report": {{
       "summary":"职业经历及核心职责。\n相关项目、个人贡献与成果。\n岗位差距和待核实信息。",
-      "project_matches":[{{"title":"简历中的项目名称","relation":"transferable","relevance":"与岗位职责相通之处","contribution":"本人负责的具体工作","outcome":"简历注明的交付成果","gap":"待核实的差距","requirements":["对应的JD职责"],"evidence":"项目原文"}}],
+      "project_matches":[{{"title":"简历中的项目名称","relation":"transferable","relevance":"与岗位职责相通之处","contribution":"本人负责的具体工作","outcome":"简历注明的交付成果","gap":"待核实的差距","requirements":["对应的JD职责"],"evidence":"项目原文","evidence_parts":[]}}],
       "observations":[{{"label":"维度","finding":"具体判断","evidence":"简历原文或空字符串","limit":"待核实边界"}}],
       "questions":[{{"topic":"jd","target":"具体岗位要求、项目名或面试重点","requirement":"必备项名称或空字符串","gap":"证据缺口","candidate_preparation":"候选人可补充的事实或案例","question":"首问","follow_ups":[{{"when":"回答情形","question":"对应的面试追问"}}],"evidence":"简历原文或空字符串"}}]
     }}

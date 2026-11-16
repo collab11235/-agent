@@ -30,11 +30,13 @@ export const ResumeUpload: React.FC<Props> = ({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [focus, setFocus] = useState('')
+  const [forceReanalysis, setForceReanalysis] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
   const addFiles = (incoming: FileList | null) => {
     if (!incoming || loading) return
-    setFiles(prev => [...prev, ...Array.from(incoming)])
+    const selected = Array.from(incoming)
+    setFiles(prev => [...prev, ...selected])
   }
   const invalidFiles = files.filter(f => !/\.(pdf|docx)$/i.test(f.name) || f.size === 0 || f.size > 20 * 1024 ** 2)
   const limitError = files.length > 60 ? '每批最多上传 60 份简历。' :
@@ -54,7 +56,8 @@ export const ResumeUpload: React.FC<Props> = ({
     setLoading(true)
     setError(null)
     try {
-      const res = await processResumes(jdText, files, scoringSchema, savedJobName, interviewFocus, focus.trim(), overrideHardGates ? hardGates : undefined)
+      const res = await processResumes(jdText, files, scoringSchema, savedJobName, interviewFocus,
+        focus.trim(), overrideHardGates ? hardGates : undefined, forceReanalysis)
       onProcessingStarted(res.session_id, res.total_files, res.skipped || [])
     } catch (e) {
       const detail = isAxiosError(e) ? e.response?.data?.detail : null
@@ -146,6 +149,12 @@ export const ResumeUpload: React.FC<Props> = ({
           </label>
         </fieldset>
         <section className="work-card space-y-3">
+          <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
+            <input type="checkbox" checked={forceReanalysis} disabled={loading}
+              onChange={event => setForceReanalysis(event.target.checked)} aria-describedby="analysis-cache-help" />
+            重新调用模型分析
+          </label>
+          <p id="analysis-cache-help" className="work-muted">默认复用相同简历和岗位配置的分析。勾选后，本轮跳过简历分析缓存，重新调用模型。</p>
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={handleSubmit} disabled={loading || Boolean(limitError) || files.length === 0} className="work-button work-primary">
               {loading ? <><Loader2 className="w-4 h-4 animate-spin mr-1.5" />正在提交…</> : <>开始分析{files.length ? ` · ${files.length} 份` : ''}<ChevronRight className="w-4 h-4 ml-1" /></>}

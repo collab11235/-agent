@@ -8,9 +8,10 @@ import { InterviewReassessment } from './InterviewReassessment'
 
 const emptyReview: CandidateReview = { revision: 0, note: '', questions: {} }
 
-export function CandidateReviewDialog({ batchId, candidateId, name, analysis, previewUrl, onSaved, onClose }: {
+export function CandidateReviewDialog({ batchId, candidateId, name, analysis, previewUrl, onSaved, onConfirmed, onClose }: {
   batchId: string; candidateId: string; name: string; analysis: Evaluation;
   previewUrl?: string; onSaved?: (review: CandidateReview) => void; onClose: () => void
+  onConfirmed?: () => void
 }) {
   const [review, setReview] = useState<CandidateReview | null>(null)
   const [busy, setBusy] = useState(false)
@@ -58,7 +59,7 @@ export function CandidateReviewDialog({ batchId, candidateId, name, analysis, pr
   >
     {review ? <fieldset className="space-y-4" disabled={locked}>
       <InterviewReassessment batchId={batchId} candidateId={candidateId} analysis={analysis}
-        initial={interview} onBusyChange={setInterviewBusy} />
+        initial={interview} onBusyChange={setInterviewBusy} onConfirmed={onConfirmed} />
       <details className="rounded-xl border border-slate-200 p-4">
         <summary className="cursor-pointer font-semibold text-slate-900">查看候选人分析与提问</summary>
         <div className="mt-4">

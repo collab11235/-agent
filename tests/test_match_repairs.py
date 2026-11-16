@@ -1,0 +1,103 @@
+import asyncio
+
+from agents.evidence import locate_quote, verified_quotes
+from agents import evidence_repair
+from agents.interview_review import BROWSER_REQUIREMENT, jd_requirement_warnings, metric_conflict_questions, prioritize_questions, required_items, verify_requirements
+from agents.llm_client import ModelCallError, invoke_with_retry
+from models.schemas import DimensionScore, InterviewQuestion, JobDescriptionStructured, RequirementCheck, ScoringSchema
+from tools.parse_result import SourcePart
+
+
+def test_pdf_formatting_recovers_exact_page_excerpt_without_removing_meaningful_punctuation():
+    parts = [SourcePart("第 1 页", "使⽤ ＬａｎｇGraph 编排\n工作流\n技能 C++", 1)]
+    evidence, location = locate_quote("使用 LangGraph 编排工作流", parts)
+    assert evidence == "使⽤ ＬａｎｇGraph 编排\n工作流"
+    assert location.page == 1
+    assert locate_quote("技能 C#", parts) is None
+    assert locate_quote("使用 LangGraph 技能", parts) is None
+
+
+def test_multiple_quotes_keep_separate_pages_and_reject_one_unverified_part():
+    parts = [SourcePart("第 1 页", "搭建工作流", 1), SourcePart("第 2 页", "验证故障恢复", 2)]
+    assert [loc.page for _, loc in verified_quotes("搭建工作流", ["验证故障恢复"], parts)] == [1, 2]
+    assert verified_quotes("搭建工作流 验证故障恢复", [], parts) == []
+    assert verified_quotes("搭建工作流", ["不存在"], parts) == []
+    checks = verify_requirements(["恢复"], [
+        RequirementCheck(requirement="恢复", status="supported", evidence="不存在"),
+    ], parts, set())
+    assert checks[0].status == "missing" and checks[0].evidence_status == "unverified"
+
+
+def test_jd_alternatives_and_conflicting_education_are_not_independent_requirements():
+    job = JobDescriptionStructured(role_title="工作流开发", required_skills=["JavaScript", "TypeScript", "Codex", "Claude Code"],
+                                   education_requirements={"level": "Bachelor's", "required": True})
+    jd = "条件：1-3年 / 本科\n任职要求：大专及以上学历。\n至少掌握Javascript、Typrscript一门。\n有 Codex、Claude Code 等 AI 编程工具实操经验。"
+    assert required_items(job, [], jd) == ["JavaScript 或 TypeScript（至少一门）", "AI 编程工具实操（如 Codex 或 Claude Code）"]
+    assert jd_requirement_warnings(jd)
+    assert required_items(job, [], "")[-1] == "Bachelor's"
+
+
+def test_model_permission_error_is_not_retried():
+    class RejectedChain:
+        calls = 0
+
+        async def ainvoke(self, _):
+            self.calls += 1
+            raise ModelCallError(403)
+
+    chain = RejectedChain()
+    try:
+        asyncio.run(invoke_with_retry(chain, {}))
+    except ModelCallError as err:
+        assert err.authorization_failed
+    else:
+        raise AssertionError("Expected model permission error")
+    assert chain.calls == 1
+
+
+def test_browser_competency_is_grouped_and_asked_once():
+    job = JobDescriptionStructured(role_title="开发", required_skills=["HTTP", "浏览器请求抓取", "开发者工具抓包分析"])
+    assert required_items(job, [], "负责使用浏览器及开发者工具抓包分析") == [BROWSER_REQUIREMENT]
+    checks = [RequirementCheck(requirement=BROWSER_REQUIREMENT, status="missing")]
+    items = [InterviewQuestion(topic="jd", target=target, question=f"怎么做{target}")
+             for target in ("浏览器请求抓取", "开发者工具抓包", "HTTP")]
+    assert len(prioritize_questions(items, checks)) == 1
+
+
+def test_quantitative_result_conflict_yields_specific_followup():
+    source = "将数据筛选时间从人工 1 小时压缩至 2 分钟。\n数据筛选效率提升 90%+（从 1 小时压缩至 5 分钟）。"
+    question = metric_conflict_questions([SourcePart("第 3 页", source, 3)])[0]
+    assert "2 分钟" in question.question and "5 分钟" in question.question
+    assert question.location.page == 3
+    assert not metric_conflict_questions([SourcePart("第 1 页", source.replace("5 分钟", "120 秒"), 1)])
+
+
+def test_repair_reselects_only_failed_dimensions_and_does_not_raise_points(monkeypatch):
+    from types import SimpleNamespace
+    import json
+
+    calls = []
+
+    class Chain:
+        async def ainvoke(self, payload):
+            calls.append(json.loads(payload["repair_json"]))
+            return {"scores": [
+                {"name": "first", "score": 25, "reason": "负责上线", "citations": [{"page": "P1", "start": 1, "end": 1}]},
+                {"name": "second", "score": 41, "reason": "超出原分", "citations": [{"page": "P1", "start": 1, "end": 1}]},
+            ]}
+
+    monkeypatch.setattr(evidence_repair, "get_model_config", lambda: SimpleNamespace(has_api_key=True))
+    monkeypatch.setattr(evidence_repair, "build_chain", lambda *_: Chain())
+    rows = [DimensionScore(name="first", score=30, reason="尚未定位", evidence="无法匹配"),
+            DimensionScore(name="second", score=40, reason="尚未定位", evidence="无法匹配"),
+            DimensionScore(name="third", score=10, reason="已核对", evidence="本人负责上线")]
+    rubric = ScoringSchema(dimensions=[
+        {"name": name, "label": name, "description": "交付", "max_points": points}
+        for name, points in [("first", 35), ("second", 45), ("third", 20)]
+    ])
+    result = asyncio.run(evidence_repair.repair_scores(rows, rubric, [SourcePart("第 1 页", "本人负责上线", 1)]))
+    assert [item.score for item in result] == [25, 40, 10]
+    assert result[0].evidence == "本人负责上线"
+    assert result[1].evidence == "本人负责上线"
+    assert len(calls) == 1
+    assert [item["dimension"]["name"] for item in calls[0]["dimensions"]] == ["first", "second"]

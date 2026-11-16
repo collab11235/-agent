@@ -3,7 +3,7 @@ from io import BytesIO
 import pytest
 from docx import Document
 
-from agents.interview_review import prioritize_questions
+from agents.interview_review import explicit_customer_requirements, prioritize_questions
 from models.schemas import CandidateResult, InterviewQuestion, RequirementCheck
 from server.export.analysis import html_report, match_level, word_report
 from workbuddy.report_text import report_text
@@ -15,6 +15,14 @@ from workbuddy.report_text import report_text
 ])
 def test_match_level(score, label):
     assert match_level(score)[0] == label
+
+
+def test_customer_requirements_only_read_explicit_jd_section():
+    assert explicit_customer_requirements("岗位职责：负责客户需求分析\n任职要求：熟悉 SQL") == []
+    assert explicit_customer_requirements(
+        "## 客户需求\n\n- 维护线上工作流\n2、独立配置告警；完成故障复盘\n- 独立配置告警\n## 岗位职责\n开发系统"
+    ) == ["维护线上工作流", "独立配置告警", "完成故障复盘"]
+    assert explicit_customer_requirements("**客户要求：** 熟悉 Python、SQL\n\n工作地点：北京") == ["熟悉 Python、SQL"]
 
 
 def test_high_score_still_surfaces_missing_required_evidence():
@@ -99,6 +107,7 @@ def test_grouped_report_keeps_distinct_checks_and_shows_first_and_follow_up_ques
     assert html.index("怎样验证恢复成功？") < html.index("查看核验依据与补充材料")
     assert "/resume/sample#page=2" in html
     assert html.index("候选人总结") < html.index("面试提问与追问")
+    assert "客户明确提出的要求</h3>" not in html
     assert 'class="overview-card highlight"' in html and 'class="overview-card gap"' in html
     for rendered in (html, word, text):
         if rendered != html:
@@ -143,16 +152,19 @@ def test_match_report_keeps_evidence_score_and_real_project_details_when_formal_
         "fit_score": None, "explanation": [],
         "match_summary": {"evidence_score": score, "covered_points": 80, "verdict": verdict, "reason": "须由招聘方确认"},
         "required_checks": [{"requirement": "值班要求", "hard_gate": True, "status": status, "reason": "先核验值班安排"}],
+        "customer_checks": [{"requirement": "自动化部署", "status": "supported", "evidence": "负责部署脚本"},
+                            {"requirement": "生产恢复", "status": "missing"}],
         "rubric": [{"name": "delivery", "label": "交付能力", "description": "独立维护生产服务", "max_points": 80,
                     "anchors": ["高分需要独立交付和运行验证"]}],
         "dimensions": [{"name": "delivery", "score": score, "reason": "可核对自动化脚本", "gap": "没有上线后指标",
                         "evidence": "负责部署脚本", "location": {"label": "第 2 页", "page": 2}}],
-        "report": {"summary": "具备仓储自动化经验\n个人负责 <监控脚本>\n上线规模未披露", "observations": [{"label": "亮点", "finding": "有自动化落地经验"}],
+        "report": {"summary": "具备仓储自动化经验。详细背景不出现在卡片。\n个人负责 <监控脚本>\n上线规模未披露", "observations": [{"label": "亮点", "finding": "有自动化落地经验"}],
                    "questions": [{"target": "值班需求", "question": "可以承担怎样的值班安排？"}],
                    "project_matches": [{"title": "仓储 <自动化>", "relation": "transferable", "relevance": "部署流程可迁移",
                                         "contribution": "本人编写部署脚本", "outcome": "交付自动化脚本和运行手册",
                                         "gap": "暂缺独立维护记录", "requirements": ["生产服务维护"], "evidence": "负责部署脚本",
-                                        "location": {"label": "第 2 页", "page": 2}}]},
+                                        "location": {"label": "第 2 页", "page": 2}},
+                                       {"title": "直接匹配项目", "relation": "direct", "relevance": "独立部署"}]},
     })
     html = html_report(candidate, "独立交付", preview_url="/resume/sample")
     word = "\n".join(p.text for p in Document(BytesIO(word_report(candidate, "独立交付"))).paragraphs)
@@ -162,13 +174,16 @@ def test_match_report_keeps_evidence_score_and_real_project_details_when_formal_
     assert "仓储 <自动化>" in word
     assert "/resume/sample#page=2" in html
     for rendered in (html, word):
-        for expected in (label, "证据覆盖权重：80 / 100", "须由招聘方确认", "主要亮点", "优先核验", "先核验值班安排",
+        for expected in (label, "证据覆盖权重：80 / 100", "须由招聘方确认", "先核验值班安排",
                          "首要面试问题", "可以承担怎样的值班安排？", "独立维护生产服务", "可核对自动化脚本", "尚缺证据", "没有上线后指标",
                          "高分需要独立交付和运行验证", "经验可迁移", "生产服务维护", "暂缺独立维护记录", "负责部署脚本"):
             assert expected in rendered
         assert "评分暂缓" not in rendered
-    assert '<p>具备仓储自动化经验</p><p>个人负责 &lt;监控脚本&gt;</p><p>上线规模未披露</p>' in html
+    assert all(f"<p>{line}</p>" in html for line in ("具备仓储自动化经验。", "个人负责 &lt;监控脚本&gt;", "上线规模未披露"))
+    assert "详细背景不出现在卡片" not in html
+    assert "1 / 2 项有证据" in html and "未披露 · 生产恢复" in html
+    assert html.index("直接匹配项目") < html.index("仓储 &lt;自动化&gt;")
     assert "本人编写部署脚本" in html and "交付自动化脚本和运行手册" in html
-    headings = ["候选人总结", "过往项目与岗位对照", "岗位要求与评分依据", "面试提问与追问", "岗位必备项"]
+    headings = ["候选人总结", "过往项目与岗位对照", "匹配结论", "岗位要求与评分依据", "面试提问与追问", "岗位必备项"]
     assert sorted(headings, key=lambda heading: html.index(f"<h2>{heading}</h2>")) == headings
     assert word.index("岗位要求与评分依据") < word.index("过往项目与岗位对照") < word.index("面试提问与追问")

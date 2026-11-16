@@ -31,6 +31,7 @@ const FINAL_STAGES: Stage[] = ['done', 'error', 'skipped', 'filtered', 'review']
 function mapResult(r: WSResultMsg['result']): CandidateProgress {
   return {
     candidateId: r.candidate_id, fileName: r.file_name, name: r.name, email: r.email, phone: r.phone,
+    outcome: r.outcome,
     score: r.score, explanation: r.explanation, stage: r.stage, error: r.error, parseMethod: r.parse_method,
     screeningOutcome: r.screening_outcome, screeningReason: r.screening_reason,
     graduationYearInfo: r.graduation_year_info || { source: 'not_applicable' },

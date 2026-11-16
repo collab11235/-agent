@@ -63,6 +63,7 @@ async def process_resumes(
     round_focus: str = Form("", max_length=500),
     hard_gates_json: str | None = Form(None, max_length=5000),
     saved_job_name: str | None = Form(None),
+    force_reanalysis: bool = Form(False),
 ):
     """
     Accepts the raw JD text + uploaded resume files.
@@ -182,6 +183,7 @@ async def process_resumes(
                 session_id,
                 jd_dict,
                 scoring_schema_dict,
+                force_reanalysis=force_reanalysis,
                 configuration_snapshot={
                     "job_name": saved_job_name or jd_structured.role_title,
                     "job_description": jd_text,
@@ -190,6 +192,7 @@ async def process_resumes(
                     "round_focus": round_focus,
                     "hard_gates": hard_gates,
                     "scoring_schema": scoring_schema_dict,
+                    "decision_policy": "confirmed-gates-core-review-v2",
                 },
             )
         )
@@ -198,6 +201,7 @@ async def process_resumes(
         "pipeline_started",
         session_id=session_id,
         valid=len(valid_files),
+        force_reanalysis=force_reanalysis,
         skipped=len(skipped),
     )
 

@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react'
 import { Search, ChevronDown, ChevronUp, AlertTriangle, CheckCircle, XCircle, Eye } from 'lucide-react'
-import type { CandidateProgress, MatchVerdict } from '../types'
+import type { CandidateProgress, MatchVerdict, OutcomeStatus } from '../types'
 import { getAnalysisReportUrl, getResumePreviewUrl } from '../api/client'
 import { CandidateBrief, matchVerdictLabels } from './CandidateBrief'
 import { CandidateReviewDialog } from './CandidateReviewDialog'
+import { outcomeLabels } from './HistoryCandidateIndex'
 
 interface Props {
   candidates: CandidateProgress[]
@@ -25,7 +26,14 @@ function ScoreBadge({ score }: { score?: number }) {
   )
 }
 
-function StatusBadge({ stage, verdict }: { stage: string; verdict?: MatchVerdict }) {
+function StatusBadge({ stage, verdict, outcome }: { stage: string; verdict?: MatchVerdict; outcome?: OutcomeStatus }) {
+  if (outcome && outcome !== 'other') {
+    const ready = outcome === 'advance'
+    return <span className={`flex items-center gap-1 text-xs font-medium ${ready ? 'text-emerald-700' : 'text-amber-800'}`}>
+      {ready ? <CheckCircle className="h-3.5 w-3.5" /> : <AlertTriangle className="h-3.5 w-3.5" />}
+      {outcomeLabels[outcome]}
+    </span>
+  }
   if (verdict && (stage === 'done' || stage === 'review')) {
     const attention = verdict === 'gate_conflict' || verdict === 'needs_review' || verdict === 'low'
     return <span className={`flex items-center gap-1 text-xs font-medium ${attention ? 'text-amber-800' : 'text-emerald-700'}`}>
@@ -234,7 +242,10 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, historySa
                       {!c.analysis?.match_summary && c.score != null && <span className="mt-1 block text-xs text-slate-500">旧版评分</span>}
                     </td>
                     <td className="px-4 py-3">
-                      <StatusBadge stage={c.stage} verdict={c.analysis?.match_summary?.verdict} />
+                      <StatusBadge stage={c.stage} verdict={c.analysis?.match_summary?.verdict} outcome={c.outcome?.status} />
+                      {c.analysis?.analysis_source && <p className="mt-1 text-xs text-slate-600">
+                        {c.analysis.analysis_source === 'cache' ? '复用缓存结果' : '本轮调用模型'}
+                      </p>}
                     </td>
                     <td className="px-4 py-3 hidden lg:table-cell max-w-xs">
                       {c.explanation?.length ? (

@@ -33,3 +33,20 @@ def test_low_fit_requires_sufficient_evidence_coverage():
     result = summarize_match(rubric, scores, [])
     assert result.covered_points == 0
     assert result.verdict == "needs_review"
+
+
+def test_interview_gaps_do_not_block_a_candidate_with_verified_core_evidence():
+    rubric = ScoringSchema(dimensions=[
+        ScoringDimension(name="workflow", label="核心工作流", description="编排", max_points=50),
+        ScoringDimension(name="integration", label="集成", description="对接", max_points=40),
+        ScoringDimension(name="bonus", label="加分", description="额外能力", max_points=10),
+    ])
+    scores = [DimensionScore(name="workflow", score=40, reason="独立交付", evidence="独立上线"),
+              DimensionScore(name="integration", score=30, reason="接口对接", evidence="对接系统"),
+              DimensionScore(name="bonus", score=0, reason="待核验", evidence_status="unverified")]
+    gap = RequirementCheck(requirement="浏览器抓包", status="missing")
+    result = summarize_match(rubric, scores, [gap])
+    assert result.verdict == "moderate" and "浏览器抓包" in result.reason
+    assert summarize_match(rubric, scores, [gap.model_copy(update={"hard_gate": True})]).verdict == "needs_review"
+    scores[0] = scores[0].model_copy(update={"score": 0, "evidence": "", "evidence_status": "unverified"})
+    assert summarize_match(rubric, scores, [gap]).verdict == "needs_review"

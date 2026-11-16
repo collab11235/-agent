@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 from pathlib import Path
 from time import perf_counter
 from typing import Any, Optional
@@ -22,16 +23,18 @@ from core.config import get_settings
 from core.logging_config import get_logger
 from core.model_settings import get_model_config
 from agents.match_summary import summarize_match
+from agents.evidence import locate_quote, verified_quotes
+from agents.evidence_repair import repair_scores
 from models.schemas import EvaluationResult, JobDescriptionStructured, ResumeAssessment, ScoringSchema
 from agents.interview_review import (
-    common_questions, locate_evidence, prioritize_questions, required_items, verify_requirements,
+    common_questions, explicit_customer_requirements, jd_requirement_warnings, metric_conflict_questions, prioritize_questions, required_items, verify_requirements,
 )
 from tools.parse_result import SourcePart
-from agents.analysis_theme import grounded_report, match_evidence, validate_dimensions
+from agents.analysis_theme import grounded_report, validate_dimensions
 from tools.pdf_tool import parse_pdf
 from tools.docx_tool import parse_docx
-from tools.ocr_tool import parse_with_ocr
-from agents.llm_client import build_chain, invoke_with_retry
+from tools.ocr_tool import OCR_UNAVAILABLE, parse_with_ocr
+from agents.llm_client import ModelCallError, build_chain, invoke_with_retry
 from server.ws.manager import manager
 
 logger = get_logger(__name__)
@@ -65,6 +68,8 @@ class ResumeState(TypedDict):
     candidate_id: str
     jd_structured: dict     # JobDescriptionStructured.model_dump()
     scoring_schema: dict    # ScoringSchema.model_dump()
+    force_reanalysis: bool
+    model_access_failed: bool
 
     # ── Parsing stage ──
     raw_text: Optional[str]
@@ -128,7 +133,9 @@ async def parse_file_node(state: ResumeState) -> dict[str, Any]:
                         file=state["file_name"], confidence=result.confidence)
             await _emit(state["session_id"], state["candidate_id"], "parsing",
                         f"文本提取置信度为 {result.confidence:.0%}，正在识别图片文字…")
-            result = await asyncio.to_thread(parse_with_ocr, file_bytes, state["file_name"])
+            ocr = await asyncio.to_thread(parse_with_ocr, file_bytes, state["file_name"])
+            if ocr.confidence > result.confidence or not result.text.strip():
+                result = ocr
     elif state["file_type"] == "docx":
         result = await asyncio.to_thread(parse_docx, file_bytes, state["file_name"])
     else:
@@ -146,8 +153,11 @@ async def parse_file_node(state: ResumeState) -> dict[str, Any]:
             "parse_method": "failed",
             "parse_error": result.error or "Empty text extracted",
             "stage": "error",
-            "error": "未能提取简历文本，请检查文件内容。",
+            "error": OCR_UNAVAILABLE if result.error == OCR_UNAVAILABLE else "未能提取简历文本，请检查文件内容。",
         }
+
+    if re.match(r"简历分析\s*Agent\s*(?:[·•]\s*)?候选人报告", result.text.lstrip()) and "评分依据" in result.text:
+        return {"stage": "error", "error": "这个文件是已生成的候选人分析报告，请上传原始简历。"}
 
     return {
         "raw_text": result.text,
@@ -159,18 +169,17 @@ async def parse_file_node(state: ResumeState) -> dict[str, Any]:
 
 
 async def evaluate_node(state: ResumeState) -> dict[str, Any]:
-    await _emit(state["session_id"], state["candidate_id"], "evaluating",
-                "正在核对岗位证据并生成面试问题…")
-
     resume_text = state["raw_text"] or ""
     text_hash = hashlib.sha256(resume_text.encode()).hexdigest()
     job = state["jd_structured"]
     rubric = ScoringSchema.model_validate(state["scoring_schema"])
     hard_gates = job.get("hard_gates", [])
+    jd_text = job.get("job_description", "")
     items = list(dict.fromkeys([
         *hard_gates,
-        *required_items(JobDescriptionStructured.model_validate(job), job.get("review_requirements", [])),
+        *required_items(JobDescriptionStructured.model_validate(job), job.get("review_requirements", []), jd_text),
     ]))
+    customer_items = explicit_customer_requirements(job.get("job_description", ""))
     rubric_json = rubric.model_dump_json()
     focus = {key: job[key] for key in ("interview_focus", "round_focus") if job.get(key)}
     job_json = json.dumps({key: value for key, value in job.items()
@@ -181,14 +190,18 @@ async def evaluate_node(state: ResumeState) -> dict[str, Any]:
     started = perf_counter()
     cached = False
     try:
-        raw = _eval_cache.get(cache_key) if state.get("file_hash") else None
+        force_reanalysis = state.get("force_reanalysis", False)
+        raw = _eval_cache.get(cache_key) if state.get("file_hash") and not force_reanalysis else None
         cached = raw is not None
+        await _emit(state["session_id"], state["candidate_id"], "evaluating",
+                    "正在复用相同条件的分析结果…" if cached else "正在调用模型核对岗位证据并生成面试问题…")
         if not cached:
             raw = await invoke_with_retry(_get_eval_chain(), {
                 "jd_json": job_json,
                 "resume_text": resume_text,
                 "scoring_schema_json": rubric_json,
                 "required_items_json": json.dumps(items, ensure_ascii=False),
+                "customer_items_json": json.dumps(customer_items, ensure_ascii=False),
                 "focus_json": focus_json,
             })
         assessment = ResumeAssessment.model_validate(raw)
@@ -197,38 +210,65 @@ async def evaluate_node(state: ResumeState) -> dict[str, Any]:
 
         parts = state["source_parts"]
         checks = verify_requirements(items, assessment.required_checks, parts, set(hard_gates))
+        required_for_decision = set(hard_gates) | set(job.get("review_requirements", []))
+        for check in checks:
+            check.decision_role = "screen" if check.requirement in required_for_decision else "interview"
+        customer_checks = verify_requirements(customer_items, assessment.customer_checks, parts, set())
+        proposed_scores = validate_dimensions(rubric, assessment)
+        if not cached:
+            proposed_scores = await repair_scores(proposed_scores, rubric, parts)
+            assessment.scores = proposed_scores
         scores = []
-        for row in validate_dimensions(rubric, assessment):
-            if match_evidence(row.evidence, resume_text):
-                scores.append(row.model_copy(update={"location": locate_evidence(row.evidence, parts)}))
+        for row in proposed_scores:
+            quotes = verified_quotes(row.evidence, row.evidence_parts, parts)
+            if quotes:
+                scores.append(row.model_copy(update={
+                    "evidence": quotes[0][0], "location": quotes[0][1], "evidence_parts": [],
+                    "evidence_refs": [{"evidence": quote, "location": loc} for quote, loc in quotes[1:]],
+                    "evidence_status": "verified",
+                }))
             else:
+                pending = bool(row.evidence.strip() or row.evidence_parts or row.score > 0)
                 scores.append(row.model_copy(update={
                     "score": 0, "evidence": "", "location": None,
-                    "reason": "简历中缺少可核对的直接证据，建议面试核实。",
-                    "gap": "简历未给出该维度的直接证据。",
+                    "evidence_parts": [], "evidence_refs": [], "evidence_status": "unverified" if pending else None,
+                    "reason": "模型识别到线索，但未能定位连续原文，暂不计分。" if pending else "简历中缺少可核对的直接证据。",
+                    "gap": "请人工核实相关原文。" if pending else "简历未给出该维度的直接证据。",
                 }))
 
-        report = grounded_report(assessment.report.model_dump(), resume_text)
-        for item in [*report.observations, *report.questions]:
-            item.location = locate_evidence(item.evidence, parts)
+        report = grounded_report(assessment.report.model_dump(), resume_text, parts)
         report.observations = report.observations[:3]
-        report.questions = prioritize_questions(report.questions, checks)
+        report.questions = prioritize_questions([*metric_conflict_questions(parts), *report.questions], checks)
         projects = {}
         for item in report.project_matches:
-            location = locate_evidence(item.evidence, parts)
-            if location and item.title.strip():
-                projects.setdefault(item.title.strip(), item.model_copy(update={"location": location}))
+            title = item.title.strip()
+            quotes = verified_quotes(item.evidence, item.evidence_parts, parts)
+            if title and quotes:
+                projects.setdefault(title, item.model_copy(update={
+                    "evidence": quotes[0][0], "location": quotes[0][1], "evidence_parts": [],
+                    "evidence_refs": [{"evidence": quote, "location": loc} for quote, loc in quotes[1:]],
+                    "evidence_status": "verified",
+                }))
+            elif len(title) >= 4 and (located := locate_quote(title, parts)):
+                projects.setdefault(title, item.model_copy(update={
+                    "evidence": located[0], "location": located[1], "evidence_parts": [], "evidence_refs": [],
+                    "evidence_status": "unverified", "relevance": "项目名称可在简历中定位，匹配依据待核实。",
+                    "relation": "gap", "contribution": "", "outcome": "", "gap": "请复核该项目的实际职责和成果。", "requirements": [],
+                }))
         report.project_matches = list(projects.values())
         score_map = {row.name: row.reason for row in scores}
         priority_dimensions = sorted(rubric.dimensions, key=lambda dim: -dim.max_points)[:3]
-        match = summarize_match(rubric, scores, checks)
-        needs_review = match.verdict in {"gate_conflict", "needs_review"}
+        match = summarize_match(rubric, scores, checks, job.get("review_requirements"))
+        filtered = match.verdict in {"gate_conflict", "low"}
+        needs_review = match.verdict == "needs_review"
         evaluation = EvaluationResult(
-            fit_score=None if needs_review else match.evidence_score,
+            fit_score=None if needs_review or filtered else match.evidence_score,
             explanation=[score_map[dim.name] for dim in priority_dimensions],
             dimensions=scores, rubric=rubric.dimensions, report=report,
             required_checks=checks, common_questions=common_questions(items),
-            match_summary=match,
+            customer_checks=customer_checks,
+            match_summary=match, analysis_source="cache" if cached else "model",
+            jd_warnings=jd_requirement_warnings(jd_text),
         )
         if not cached and state.get("file_hash"):
             _eval_cache[cache_key] = assessment.model_dump()
@@ -237,11 +277,15 @@ async def evaluate_node(state: ResumeState) -> dict[str, Any]:
         return {
             "resume_structured": resume,
             "evaluation": evaluation.model_dump(),
-            "stage": "review" if needs_review else "done",
-            "screening_outcome": "review" if needs_review else "ranked",
+            "stage": "filtered" if filtered else "review" if needs_review else "done",
+            "screening_outcome": "filtered" if filtered else "review" if needs_review else "ranked",
             "screening_reason": match.reason if needs_review else None,
             "error": None,
         }
+    except ModelCallError as exc:
+        logger.warning("resume_model_call_failed", file=state["file_name"], http_status=exc.status)
+        return {"stage": "error", "model_access_failed": exc.authorization_failed,
+                "error": "模型服务拒绝访问，请检查模型权限后重试。" if exc.authorization_failed else str(exc)}
     except ValidationError as exc:
         logger.warning("resume_assessment_invalid", file=state["file_name"], issues=exc.error_count())
         return {"stage": "error", "error": "模型返回的分析格式有误，请重试。"}

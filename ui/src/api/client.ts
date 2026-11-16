@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { BatchCounts, BatchDetail, BatchSummary, CandidateReview, InterviewExchange, InterviewRecord, JDStructured, ReportFormat, SavedJobProfile, SavedJobSummary, ScoringSchema, ScreeningRule, Stage, TranscriptPreview, WSResultMsg } from '../types'
+import type { BatchCounts, BatchDetail, BatchSummary, CandidateReview, HistoryCandidate, InterviewExchange, InterviewRecord, JDStructured, ReportFormat, SavedJobProfile, SavedJobSummary, ScoringSchema, ScreeningRule, Stage, TranscriptPreview, WSResultMsg } from '../types'
 
 const BASE = import.meta.env.VITE_API_URL || ''
 
@@ -51,6 +51,7 @@ export async function processResumes(
   interviewFocus?: string,
   roundFocus?: string,
   hardGates?: string[],
+  forceReanalysis = false,
 ) {
   const form = new FormData()
   form.append('jd_text', jdText)
@@ -58,6 +59,7 @@ export async function processResumes(
   if (interviewFocus !== undefined) form.append('interview_focus', interviewFocus)
   if (roundFocus) form.append('round_focus', roundFocus)
   if (hardGates !== undefined) form.append('hard_gates_json', JSON.stringify(hardGates))
+  if (forceReanalysis) form.append('force_reanalysis', 'true')
   if (savedJobName) form.append('saved_job_name', savedJobName)
   files.forEach(f => form.append('files', f))
   const res = await api.post('/api/resumes/process', form, {
@@ -103,6 +105,10 @@ export async function getHistoryBatch(id: string) {
   return (await api.get(`/api/history/${id}`)).data as BatchDetail
 }
 
+export async function listHistoryCandidates() {
+  return (await api.get<{ candidates: HistoryCandidate[] }>('/api/history/candidate-index')).data.candidates
+}
+
 export async function saveCandidateReview(batchId: string, candidateId: string, review: CandidateReview) {
   return (await api.put(`/api/history/${batchId}/candidates/${candidateId}/review`, review)).data as CandidateReview
 }
@@ -136,10 +142,19 @@ export async function downloadHistoryReports(id: string, candidateIds: string[],
   const { data } = await api.post<Blob>(`/api/history/${id}/reports`, {
     candidate_ids: candidateIds, formats,
   }, { responseType: 'blob' })
+  saveReportArchive(data, `resume-reports-${id}.zip`)
+}
+
+export async function downloadCrossBatchReports(candidates: Pick<HistoryCandidate, 'batch_id' | 'candidate_id'>[], formats: ReportFormat[]) {
+  const { data } = await api.post<Blob>('/api/history/candidate-reports', { candidates, formats }, { responseType: 'blob' })
+  saveReportArchive(data, 'resume-reports-cross-batch.zip')
+}
+
+function saveReportArchive(data: Blob, name: string) {
   const url = URL.createObjectURL(data)
   const link = document.createElement('a')
   link.href = url
-  link.download = `resume-reports-${id}.zip`
+  link.download = name
   link.click()
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }

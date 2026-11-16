@@ -1,5 +1,6 @@
 from io import BytesIO
 import json
+import asyncio
 import threading
 import time
 from uuid import uuid4
@@ -10,6 +11,8 @@ from fastapi.testclient import TestClient
 from reportlab.pdfgen.canvas import Canvas
 
 from agents import resume_agent
+from agents import orchestrator
+from agents.llm_client import ModelCallError
 from models.schemas import JobDescriptionStructured, ScoringSchema
 from server.main import app
 from server.routes import resumes
@@ -30,6 +33,41 @@ def pdf_file(text):
     pdf.drawString(30, 760, text)
     pdf.save()
     return stream.getvalue()
+
+
+def test_model_permission_failure_stops_queued_resumes(tmp_path, monkeypatch):
+    monkeypatch.setattr(resumes.settings, "UPLOAD_DIR", str(tmp_path))
+    monkeypatch.setattr(orchestrator, "_worker_limit", asyncio.Semaphore(1))
+    monkeypatch.setattr(resume_agent, "_get_eval_chain", lambda: None)
+    calls = []
+
+    async def job(_):
+        return "test", JobDescriptionStructured(role_title="开发"), ScoringSchema(dimensions=[
+            {"name": "delivery", "label": "交付", "description": "实际交付", "max_points": 100},
+        ])
+
+    async def denied(_, inputs):
+        calls.append(inputs["resume_text"])
+        raise ModelCallError(403)
+
+    monkeypatch.setattr(resumes, "parse_job_description", job)
+    monkeypatch.setattr(resume_agent, "invoke_with_retry", denied)
+    with TestClient(app) as client:
+        response = client.post("/api/resumes/process", data={"jd_text": "测试岗位", "force_reanalysis": "true"},
+                               files=[("files", (f"{idx}.docx", docx_file(f"合成简历 {idx}"))) for idx in range(3)])
+        assert response.status_code == 200
+        path = f"/api/resumes/results/{response.json()['session_id']}"
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            batch = client.get(path).json()
+            if batch["status"] == "done":
+                break
+            time.sleep(.05)
+        else:
+            pytest.fail("Batch did not finish")
+        assert len(calls) == 1
+        assert batch["failed"] == 3
+        assert sum("未提交分析" in row["error"] for row in batch["results"]) == 2
 
 
 def test_batch_ranking_and_exports(tmp_path, monkeypatch):
@@ -66,7 +104,12 @@ def test_batch_ranking_and_exports(tmp_path, monkeypatch):
             for d in rubric
         ]
         checks = [{"requirement": "必须做过 Python 项目", "status": "conflict", "evidence": text}]
+        customer_checks = [
+            {"requirement": item, "status": "supported", "evidence": text if item == "自动化交付" else "简历未出现的内容"}
+            for item in json.loads(inputs["customer_items_json"])
+        ]
         return {"resume": {"personal_info": {"first_name": text.split()[0]}}, "scores": scores,
+                "customer_checks": customer_checks,
                 "required_checks": checks if text.startswith("本人没有") else [], "report": {
             "summary": text,
             "observations": [{"label": "项目", "finding": "自动化经验", "evidence": text}],
@@ -114,6 +157,7 @@ def test_batch_ranking_and_exports(tmp_path, monkeypatch):
         assert len(batch["results"]) == 60
         assert batch["completed"] == 58 and batch["failed"] == 1
         assert batch["results"][0]["name"] == "甲"
+        assert batch["results"][0]["analysis"]["analysis_source"] == "model"
         assert calls["evaluate"] == 58
         assert calls["extract"] == 0
         assert {r["stage"] for r in batch["results"]} == {"done", "skipped", "error"}
@@ -155,6 +199,7 @@ def test_batch_ranking_and_exports(tmp_path, monkeypatch):
         }, files=[("files", ("b.DOCX", good_b))])
         assert response.status_code == 200, response.text
         repeated = complete(client, response.json()["session_id"])
+        assert repeated["results"][0]["analysis"]["analysis_source"] == "cache"
         assert repeated["results"][0]["analysis"] == next(
             row["analysis"] for row in impact["results"] if row["file_name"] == "b.DOCX"
         )
@@ -168,6 +213,27 @@ def test_batch_ranking_and_exports(tmp_path, monkeypatch):
         assert focused["fit_score"] == repeated["results"][0]["analysis"]["fit_score"]
         assert focused["rubric"] == repeated["results"][0]["analysis"]["rubric"]
         assert focused["report"]["questions"][0]["question"] == "故障复盘具体怎么做？"
+        assert focused["analysis_source"] == "model"
+
+        calls_before_refresh = calls["evaluate"]
+        response = client.post("/api/resumes/process", data={
+            "jd_text": "Python 开发", "saved_job_name": "saved", "force_reanalysis": "true",
+        }, files=[("files", ("b.DOCX", good_b))])
+        assert response.status_code == 200, response.text
+        refreshed = complete(client, response.json()["session_id"])["results"][0]
+        assert refreshed["analysis"]["analysis_source"] == "model"
+        assert calls["evaluate"] == calls_before_refresh + 1
+        assert refreshed["analysis"]["fit_score"] == repeated["results"][0]["analysis"]["fit_score"]
+        refreshed_report = client.get(f"/api/resumes/report/{response.json()['session_id']}/{refreshed['candidate_id']}.html")
+        assert "本轮调用模型" in refreshed_report.text
+        customer_run = client.post("/api/resumes/process", data={
+            "jd_text": "Python 开发\n客户要求：自动化交付；线上恢复",
+        }, files=[("files", ("b.DOCX", good_b))])
+        assert customer_run.status_code == 200, customer_run.text
+        compared = complete(client, customer_run.json()["session_id"])["results"][0]["analysis"]
+        assert [row["status"] for row in compared["customer_checks"]] == ["supported", "missing"]
+        assert compared["fit_score"] == refreshed["analysis"]["fit_score"]
+        assert compared["match_summary"] == refreshed["analysis"]["match_summary"]
         snapshot = calls.copy()
 
         excluded = docx_file("本人没有 Python 项目经验。")
@@ -204,7 +270,7 @@ def test_batch_ranking_and_exports(tmp_path, monkeypatch):
         assert review["analysis"]["dimensions"][0]["location"]["label"] == "Word 第 1 段"
         report = client.get(f"/api/resumes/report/{response.json()['session_id']}/{review['candidate_id']}.html")
         assert report.status_code == 200
-        assert "需核实" in report.text
+        assert "优先复核" in report.text
         assert "高度匹配" not in report.text
         assert [row["title"] for row in review["analysis"]["report"]["project_matches"]] == ["自动化项目"]
 
@@ -214,7 +280,7 @@ def test_batch_ranking_and_exports(tmp_path, monkeypatch):
         }, files=[("files", ("candidate.docx", excluded))])
         assert response.status_code == 200, response.text
         gate_batch = complete(client, response.json()["session_id"])
-        assert gate_batch["filtered"] == 0
+        assert gate_batch["filtered"] == 1
         gate = gate_batch["results"][0]["analysis"]
         assert gate["required_checks"][0]["hard_gate"]
         assert gate["match_summary"]["verdict"] == "gate_conflict"

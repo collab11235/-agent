@@ -113,6 +113,10 @@ class EvidenceLocation(BaseModel):
     page: int | None = None
     excerpt: str = ""
 
+class EvidenceReference(BaseModel):
+    evidence: str
+    location: EvidenceLocation
+
 
 class DimensionScore(BaseModel):
     name: str
@@ -121,6 +125,9 @@ class DimensionScore(BaseModel):
     evidence: str = ""
     location: EvidenceLocation | None = None
     gap: str = ""
+    evidence_parts: list[str] = Field(default_factory=list, max_length=4)
+    evidence_refs: list[EvidenceReference] = Field(default_factory=list)
+    evidence_status: Literal["unverified", "verified"] | None = None
 
 
 class ReportObservation(BaseModel):
@@ -157,6 +164,8 @@ class RequirementCheck(BaseModel):
     reason: str = ""
     location: EvidenceLocation | None = None
     hard_gate: bool = False
+    evidence_status: Literal["unverified"] | None = None
+    decision_role: Literal["screen", "interview"] | None = None
 
 
 class ProjectMatch(BaseModel):
@@ -169,6 +178,9 @@ class ProjectMatch(BaseModel):
     requirements: list[str] = Field(default_factory=list, max_length=6)
     evidence: str = Field(default="", max_length=600)
     location: EvidenceLocation | None = None
+    evidence_parts: list[str] = Field(default_factory=list, max_length=4)
+    evidence_refs: list[EvidenceReference] = Field(default_factory=list)
+    evidence_status: Literal["unverified", "verified"] | None = None
 
 
 class AnalysisReport(BaseModel):
@@ -187,6 +199,7 @@ class DimensionEvaluation(BaseModel):
 class ResumeAssessment(DimensionEvaluation):
     resume: ResumeStructured
     required_checks: list[RequirementCheck] = Field(default_factory=list)
+    customer_checks: list[RequirementCheck] = Field(default_factory=list)
 
 
 # ─── Evaluation Schema ─────────────────────────────────────────────────────────
@@ -205,8 +218,11 @@ class EvaluationResult(BaseModel):
     rubric: list[ScoringDimension] = Field(default_factory=list)
     report: Optional[AnalysisReport] = None
     required_checks: list[RequirementCheck] = Field(default_factory=list)
+    customer_checks: list[RequirementCheck] = Field(default_factory=list)
     common_questions: list[InterviewQuestion] = Field(default_factory=list)
     match_summary: MatchSummary | None = None
+    analysis_source: Literal["model", "cache"] | None = None
+    jd_warnings: list[str] = Field(default_factory=list)
 
     @property
     def needs_review(self) -> bool:
@@ -215,10 +231,20 @@ class EvaluationResult(BaseModel):
         return any(check.status != "supported" for check in self.required_checks)
 
 
+class CandidateOutcome(BaseModel):
+    initial_score: int | None = None
+    current_score: int | None = None
+    confirmed_at: str | None = None
+    status: Literal["advance", "priority_review", "information_needed", "filtered", "other"]
+    reason: str = ""
+
+
 # ─── Session / Pipeline State ──────────────────────────────────────────────────
 
 class CandidateResult(BaseModel):
     candidate_id: str
+    resume_fingerprint: str | None = None
+    outcome: CandidateOutcome | None = None
     file_name: str
     name: Optional[str] = None
     email: Optional[str] = None

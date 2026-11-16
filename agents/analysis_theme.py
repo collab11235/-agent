@@ -1,4 +1,6 @@
 import re
+from agents.evidence import locate_quote
+from tools.parse_result import SourcePart
 
 from models.schemas import AnalysisReport, AnalysisTheme, DimensionEvaluation, DimensionScore, ScoringDimension, ScoringSchema
 
@@ -107,18 +109,18 @@ def validate_dimensions(rubric: ScoringSchema, evaluation: DimensionEvaluation) 
 
 
 def match_evidence(quote: str, text: str) -> bool:
-    normalized = " ".join(quote.split())
-    return bool(normalized) and normalized in " ".join(text.split())
+    return locate_quote(quote, [SourcePart("简历原文", text)]) is not None
 
 
-def grounded_report(report: dict, text: str) -> AnalysisReport:
+def grounded_report(report: dict, text: str, parts: list[SourcePart] | None = None) -> AnalysisReport:
     result = AnalysisReport.model_validate(report)
-    result.observations = [
-        item for item in result.observations
-        if not item.evidence.strip() or match_evidence(item.evidence, text)
-    ]
-    result.questions = [
-        item for item in result.questions
-        if not item.evidence.strip() or match_evidence(item.evidence, text)
-    ]
+    source = parts if parts is not None else [SourcePart("简历原文", text)]
+    for name in ("observations", "questions"):
+        grounded = []
+        for item in getattr(result, name):
+            if not item.evidence.strip():
+                grounded.append(item)
+            elif match := locate_quote(item.evidence, source):
+                grounded.append(item.model_copy(update={"evidence": match[0], "location": match[1]}))
+        setattr(result, name, grounded)
     return result

@@ -16,7 +16,7 @@ from openai import OpenAIError
 from pydantic import BaseModel
 from tenacity import (
     retry,
-    retry_if_exception_type,
+    retry_if_exception,
     stop_after_attempt,
     wait_exponential,
 )
@@ -69,6 +69,16 @@ def build_chain(prompt_name: str, pydantic_model: Type[BaseModel]):
     return prompt | llm | parser
 
 
+class ModelCallError(RuntimeError):
+    def __init__(self, status: int | None):
+        self.status = status
+        super().__init__(f"模型调用失败（HTTP {status}）。" if status else "无法连接模型服务。")
+
+    @property
+    def authorization_failed(self) -> bool:
+        return self.status in {401, 402, 403}
+
+
 async def invoke_with_retry(chain, inputs: dict[str, Any]) -> dict[str, Any]:
     """Invoke a LangChain chain with exponential backoff retries."""
 
@@ -78,7 +88,8 @@ async def invoke_with_retry(chain, inputs: dict[str, Any]) -> dict[str, Any]:
             min=settings.LLM_RETRY_MIN_WAIT,
             max=settings.LLM_RETRY_MAX_WAIT,
         ),
-        retry=retry_if_exception_type(Exception),
+        retry=retry_if_exception(lambda error: isinstance(error, Exception)
+                                 and not (isinstance(error, ModelCallError) and error.authorization_failed)),
         reraise=True,
     )
     async def _invoke():
@@ -86,8 +97,7 @@ async def invoke_with_retry(chain, inputs: dict[str, Any]) -> dict[str, Any]:
             return await chain.ainvoke(inputs)
         except OpenAIError as error:
             status = getattr(error, "status_code", None)
-            message = f"模型调用失败（HTTP {status}）。" if status else "无法连接模型服务。"
-            raise RuntimeError(message) from None
+            raise ModelCallError(status) from None
 
     return await _invoke()
 

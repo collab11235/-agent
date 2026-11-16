@@ -37,6 +37,7 @@ from models.interview import (
 )
 from models.schemas import CandidateResult
 from server.export.analysis import html_report, word_report
+from server.history_view import batch_group, history_candidates, outcome_counts
 from server.storage import history
 
 router = APIRouter(prefix="/api/history", tags=["history"])
@@ -66,6 +67,16 @@ class ReportDownload(BaseModel):
     formats: set[ReportFormat] = Field(min_length=1)
 
 
+class CandidateReportRef(BaseModel):
+    batch_id: UUID
+    candidate_id: UUID
+
+
+class CrossBatchDownload(BaseModel):
+    candidates: list[CandidateReportRef] = Field(min_length=1)
+    formats: set[ReportFormat] = Field(min_length=1)
+
+
 def _access(operation, *args):
     if not get_settings().DATABASE_URL:
         raise HTTPException(503, "分析历史需要配置 PostgreSQL。")
@@ -80,18 +91,29 @@ def list_history():
     return _access(history.list_batches)
 
 
+@router.get("/candidate-index")
+def candidate_index():
+    entries = []
+    for row in _access(history.list_candidate_batches):
+        group = batch_group(row)
+        for candidate in history_candidates(row):
+            entries.append({
+                **group, "batch_id": row["id"], "batch_title": row["title"], "created_at": row["created_at"],
+                **{key: candidate.get(key) for key in (
+                    "candidate_id", "name", "file_name", "outcome", "has_report", "resume_fingerprint",
+                )},
+            })
+    return {"candidates": entries}
+
+
 @router.get("/{key}")
 def read_batch(key: UUID):
     row = _access(history.get_batch, key)
     if row is None:
         raise HTTPException(404, "找不到该分析批次。")
-    def order(candidate):
-        score = candidate.get("score")
-        match = (candidate.get("analysis") or {}).get("match_summary") or {}
-        return score is None, -(match.get("evidence_score", score) or 0)
-
-    candidates = sorted(row["candidates"], key=order)
-    return {**row, "candidates": candidates}
+    row = {"id": str(key), **row}
+    candidates = history_candidates(row)
+    return {**row, **batch_group(row), "counts": outcome_counts(candidates), "candidates": candidates}
 
 
 @router.patch("/{key}", status_code=204)
@@ -235,7 +257,7 @@ async def generate_interview(key: UUID, candidate_id: UUID, request: InterviewGe
 
 @router.post("/{key}/candidates/{candidate_id}/interview/confirm", response_model=InterviewRecord)
 def confirm_interview(key: UUID, candidate_id: UUID, request: InterviewConfirmation):
-    _, _, record = _interview_context(key, candidate_id, request.revision)
+    _, analysis, record = _interview_context(key, candidate_id, request.revision)
     draft = record.draft
     if draft is None:
         raise HTTPException(409, "请先生成面试复评。")
@@ -245,9 +267,12 @@ def confirm_interview(key: UUID, candidate_id: UUID, request: InterviewConfirmat
     }
     if request.dimensions - eligible.keys():
         raise HTTPException(422, "只能确认当前草稿中有回答证据的维度。")
+    base = draft.original_score
+    if base is None and analysis.match_summary:
+        base = analysis.match_summary.evidence_score
     record.confirmed = ConfirmedInterview(
-        **draft.model_dump(), accepted_dimensions=sorted(request.dimensions),
-        score=None if draft.original_score is None else draft.original_score + sum(eligible[name] for name in request.dimensions),
+        **{**draft.model_dump(), "original_score": base}, accepted_dimensions=sorted(request.dimensions),
+        score=None if base is None else base + sum(eligible[name] for name in request.dimensions),
         confirmed_at=datetime.now(timezone.utc).isoformat(),
     )
     record.draft = None
@@ -275,17 +300,38 @@ def download_reports(key: UUID, download: ReportDownload):
     selected = [candidate for candidate in batch["candidates"] if candidate["candidate_id"] in selected_ids]
     if len(selected) != len(selected_ids):
         raise HTTPException(404, "所选候选人不在该分析批次中。")
-    reports = [_saved_report(candidate) for candidate in selected]
+    return _download_archive([(candidate, batch) for candidate in selected], download.formats, f"resume-reports-{key}")
 
+
+@router.post("/candidate-reports")
+def download_cross_batch_reports(download: CrossBatchDownload):
+    batches = {}
+    selected = []
+    seen = set()
+    for ref in download.candidates:
+        key = ref.batch_id, ref.candidate_id
+        if key in seen:
+            continue
+        seen.add(key)
+        if ref.batch_id not in batches:
+            batches[ref.batch_id] = read_batch(ref.batch_id)
+        batch = batches[ref.batch_id]
+        candidate = next((row for row in batch["candidates"] if row["candidate_id"] == str(ref.candidate_id)), None)
+        selected.append((candidate, batch))
+    return _download_archive(selected, download.formats, "resume-reports-cross-batch")
+
+
+def _download_archive(selected, formats, name):
     buffer = BytesIO()
     with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
-        for index, candidate in enumerate(reports, start=1):
+        for index, (row, batch) in enumerate(selected, start=1):
+            candidate = _saved_report(row)
             label = candidate.name or re.sub(r"\.[^.]+$", "", candidate.file_name)
             safe_label = re.sub(r"[^\w .-]", "_", label)[:55].strip(" .") or "candidate"
             filename = f"{index:02d}-{safe_label}"
-            if "html" in download.formats:
+            if "html" in formats:
                 archive.writestr(f"{filename}.html", html_report(candidate, batch["theme"], batch["role"]))
-            if "docx" in download.formats:
+            if "docx" in formats:
                 archive.writestr(f"{filename}.docx", word_report(candidate, batch["theme"], batch["role"]))
-    headers = {**REPORT_HEADERS, "Content-Disposition": f'attachment; filename="resume-reports-{key}.zip"'}
+    headers = {**REPORT_HEADERS, "Content-Disposition": f'attachment; filename="{name}.zip"'}
     return Response(buffer.getvalue(), headers=headers, media_type="application/zip")

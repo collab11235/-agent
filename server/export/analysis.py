@@ -10,10 +10,12 @@ from agents.interview_review import REQUIREMENT_LABELS
 from agents.match_summary import MATCH_LABELS
 from models.report_presentation import QUESTION_SOURCES, group_questions, question_follow_ups, question_details
 from models.schemas import CandidateResult, DimensionScore, EvaluationResult, InterviewQuestion, ProjectMatch, ScoringDimension
+from server.history_view import LABELS
 
 REQUIRED_PATTERN = r"required|必备|核心技能"
 TOPIC_LABELS = {"jd": "岗位缺口", "project": "项目缺口", "theme": "主题缺口", "focus": "面试重点"}
 PROJECT_LABELS = {"direct": "直接匹配", "transferable": "经验可迁移", "gap": "仍有关键缺口"}
+PROJECT_ORDER = {relation: index for index, relation in enumerate(PROJECT_LABELS)}
 MATCH_TONES = {"gate_conflict": "low", "needs_review": "medium", "strong": "high", "moderate": "medium", "low": "low"}
 GAP_PATTERN = re.compile(r"缺口|差距|不足|短板|待核")
 SCORE_NOTE = "按简历中可核对的证据计算，仅供人工筛选参考。"
@@ -99,6 +101,15 @@ def _project_facts(project: ProjectMatch) -> list[tuple[str, str]]:
     ) if value]
 
 
+def _short_sentence(text: str) -> str:
+    line = re.split(r"(?<=[。！？!?])\s*|[\r\n]+", text.strip(), maxsplit=1)[0]
+    return line if len(line) <= 82 else f"{line[:81].rstrip()}…"
+
+
+def _report_appendix(title: str, content: str) -> str:
+    return f'<details class="report-appendix"><summary><h2>{title}</h2></summary>{content}</details>'
+
+
 def _dimension_facts(row: DimensionScore, dimension: ScoringDimension | None) -> list[tuple[str, str]]:
     return [(label, value) for label, value in (
         ("岗位考察", dimension.description if dimension else ""),
@@ -121,8 +132,10 @@ def _word_facts(doc, facts: list[tuple[str, str]]) -> None:
 def _source_details(item, preview_url: str) -> str:
     if not item.evidence:
         return '<p class="source">简历未提供可核对的原文。</p>'
+    quotes = [item, *getattr(item, "evidence_refs", [])]
+    content = "".join(f'<p>{escape(_source_text(quote))}</p>{_source_link(quote, preview_url)}' for quote in quotes)
     return ('<details class="context"><summary>查看简历依据</summary>'
-            f'<p>{escape(_source_text(item))}</p>{_source_link(item, preview_url)}</details>')
+            f'{content}</details>')
 
 
 def _question_context(question: InterviewQuestion, alternative: str) -> list[str]:
@@ -160,20 +173,24 @@ def html_report(candidate: CandidateResult, theme: str, role: str = "", preview_
     rating, tone = report_rating(analysis)
     name = escape(candidate.name or candidate.file_name)
     match = analysis.match_summary
+    current = candidate.outcome
     groups = group_questions(analysis.report.questions, analysis.common_questions)
     questions = "".join(_question_html(group, preview_url) for group in groups)
-    required = _required_review(analysis)
+    required = current.reason if current and current.confirmed_at else _required_review(analysis)
     required_html = f'<p class="requirements-note">{escape(required)}</p>' if required else ""
     checks = "".join(
-        f'<details class="detail"><summary>{escape(row.requirement)} · {REQUIREMENT_LABELS[row.status]}'
-        f'{" · 硬性条件" if row.hard_gate else ""}</summary>'
+        f'<details class="detail"><summary>{escape(row.requirement)} · {"引用待核实" if row.evidence_status == "unverified" else REQUIREMENT_LABELS[row.status]}'
+        f'{" · 硬性条件" if row.hard_gate else " · 需先核实" if row.decision_role == "screen" else " · 面试补证" if row.decision_role == "interview" else ""}</summary>'
         f'<p>{escape(row.reason)}</p><p class="source">{escape(_source_text(row))}</p>'
         f'{_source_link(row, preview_url)}</details>'
         for row in sorted(analysis.required_checks, key=lambda item: item.status == "supported")
     )
-    checks_html = (f'<section class="requirements"><h2>岗位必备项</h2>{required_html}{checks}</section>'
-                   if checks or required else "")
-    if match:
+    checks_html = _report_appendix("岗位必备项", required_html + checks) if checks or required else ""
+    if current and current.current_score is not None:
+        current_label = "当前分" if current.confirmed_at else "简历证据分"
+        rating_html = (f'<span>{LABELS[current.status]}</span><strong>{current.current_score}<small> / 100</small></strong>'
+                       f'<span>{current_label}</span>')
+    elif match:
         coverage = f'<span>证据覆盖权重：{match.covered_points} / 100</span>' if match.covered_points is not None else ''
         rating_html = (f'<span>{escape(MATCH_LABELS[match.verdict])}</span>'
                        f'<strong>{match.evidence_score}<small> / 100</small></strong><span>简历证据分</span>{coverage}')
@@ -199,7 +216,8 @@ def html_report(candidate: CandidateResult, theme: str, role: str = "", preview_
         if not match and not dimension:
             continue
         label = escape(dimension.label if dimension else row.name)
-        score = f"{row.score} / {dimension.max_points}" if dimension else f"{row.score}"
+        score = ("引用待核实，暂不计分" if row.evidence_status == "unverified" else
+                 f"{row.score} / {dimension.max_points}" if dimension else f"{row.score}")
         if match:
             facts = _facts_html(_dimension_facts(row, dimension))
             items = "".join(f"<li>{escape(anchor)}</li>" for anchor in (dimension.anchors if dimension else []))
@@ -211,37 +229,77 @@ def html_report(candidate: CandidateResult, theme: str, role: str = "", preview_
                               f'<p>{escape(row.reason)}</p><p class="source">{escape(_source_text(row))}</p>'
                               f'{_source_link(row, preview_url)}</details>')
     scores_title = '岗位要求与评分依据' if match else '评分依据'
-    scores_html = f'<section><h2>{scores_title}</h2>{"".join(score_rows)}</section>' if score_rows else ""
-    project_rows = "".join(
-        f'<article class="detail project"><h3>{escape(project.title)} '
-        f'<span class="badge project-{project.relation}">{PROJECT_LABELS[project.relation]}</span></h3>'
-        f'{_facts_html(_project_facts(project))}{_source_details(project, preview_url)}</article>'
-        for project in analysis.report.project_matches
-    )
-    projects_html = (f'<section><h2>过往项目与岗位对照</h2>{project_rows or f"<p>{NO_PROJECT}</p>"}</section>'
+    scores_html = _report_appendix(scores_title, "".join(score_rows)) if score_rows else ""
+    projects = sorted(analysis.report.project_matches, key=lambda item: PROJECT_ORDER[item.relation])
+    project_rows = []
+    for project in projects:
+        fields = [
+            ("对应 JD", "、".join(project.requirements) or "详见匹配依据"),
+            ("本人贡献" if project.contribution else "匹配依据", project.contribution or project.relevance),
+            ("待核实", project.gap or "暂无明确待核实事项"),
+        ]
+        grid = "".join(f'<div><dt>{escape(label)}</dt><dd>{escape(value)}</dd></div>' for label, value in fields)
+        outcome = f'<p class="project-outcome"><strong>交付成果</strong>　{escape(project.outcome)}</p>' if project.outcome else ""
+        pending = project.evidence_status == "unverified"
+        tone = "gap" if pending else project.relation
+        label = "匹配待核实" if pending else PROJECT_LABELS[project.relation]
+        project_rows.append(f'<article class="detail project project-card-{tone}"><h3>{escape(project.title)} '
+                            f'<span class="badge project-{tone}">{label}</span></h3>'
+                            f'<dl class="project-grid">{grid}</dl>{outcome}{_source_details(project, preview_url)}</article>')
+    projects_html = (f'<section><h2>过往项目与岗位对照</h2>{"".join(project_rows) or f"<p>{NO_PROJECT}</p>"}</section>'
                      if match or project_rows else "")
     observations = f'<div class="observations">{"".join(observation_cards)}</div>' if observation_cards else ""
-    if observations and match:
-        observations = f'<details class="context"><summary>查看亮点与差距的简历依据</summary>{observations}</details>'
     overview_facts = _quick_overview(analysis, groups, include_required=False)
+    paragraphs = [line.strip() for line in analysis.report.summary.splitlines() if line.strip()]
+    points = [_short_sentence(paragraphs[i] if len(paragraphs) > i else fallback) for i, fallback in enumerate((
+        "简历未提供可概括的经历。", overview_facts[0][1], overview_facts[1][1],
+    ))]
     quick_cards = "".join(
-        f'<article class="overview-card {tone_name}"><h3>{escape(label)}</h3><p>{escape(value)}</p></article>'
-        for (label, value), tone_name in zip(overview_facts[:2], ("highlight", "gap"))
+        f'<article class="overview-card {tone_name}"><h3><span>0{index}</span>{label}</h3><p>{escape(point)}</p></article>'
+        for index, (point, tone_name, label) in enumerate(zip(points, ("experience", "highlight", "gap"),
+                                                            ("过往经历", "岗位亮点", "优先核实")), start=1)
     )
     first_question = (f'<p class="overview-question"><strong>{escape(overview_facts[2][0])}</strong>'
                       f'{escape(overview_facts[2][1])}</p>') if len(overview_facts) > 2 else ""
+    summary_details = (f'<details class="context"><summary>查看总结依据与首要面试问题</summary>'
+                       f'{observations}{first_question}</details>') if observations or first_question else ""
+    score = current.current_score if current else match.evidence_score if match else analysis.fit_score
+    status = LABELS[current.status] if current else MATCH_LABELS[match.verdict] if match else match_level(score)[0] if score is not None else rating
+    match_metric = f"{score} / 100 · {status}" if score is not None else status
+    confirmation = ""
+    if current and current.confirmed_at and current.current_score is not None:
+        initial = current.initial_score if current.initial_score is not None else "—"
+        confirmation = f'<p>已确认复评 {initial} → {current.current_score} 分。确认时间 {escape(current.confirmed_at)}。分项原文保留初评依据。</p>'
+    reason = current.reason if current and current.reason else f"{points[1]} {points[2]}"
+    job_card = (f'<article class="match-card"><h3>岗位匹配</h3><strong>{escape(match_metric)}</strong>'
+                f'<p>{escape(reason)}</p>{confirmation}</article>')
+    customer_card = ""
+    customer_checks = analysis.customer_checks
+    if customer_checks:
+        hits = sum(item.status == "supported" for item in customer_checks)
+        pending = next((item for item in customer_checks if item.status != "supported"), None)
+        note = f"{REQUIREMENT_LABELS[pending.status]} · {pending.requirement}" if pending else "各项均有简历证据。"
+        details = "".join(f'<li><strong>{escape(item.requirement)}</strong> · {REQUIREMENT_LABELS[item.status]}'
+                          f'{_source_details(item, preview_url)}</li>' for item in customer_checks)
+        customer_card = (f'<article class="match-card"><h3>客户明确提出的要求</h3>'
+                         f'<strong>{hits} / {len(customer_checks)} 项有证据</strong><p>{escape(note)}</p>'
+                         f'<details class="context"><summary>查看客户要求对照</summary><ul>{details}</ul></details></article>')
+    warnings = "".join(f'<p class="attention">{escape(warning)}</p>' for warning in analysis.jd_warnings)
+    matching_html = (f'<section class="candidate-overview"><h2>匹配结论</h2>{warnings}'
+                     f'<div class="match-grid">{job_card}{customer_card}</div></section>')
     score_note = f'<p class="score-note">{SCORE_NOTE}</p>' if match else ''
-    interview = f'<section class="interview"><h2>面试提问与追问</h2><div class="question-grid">{questions or "<p>暂无面试问题。</p>"}</div></section>'
-    detail_sections = projects_html + scores_html + interview + checks_html
-    summary_paragraphs = [line.strip() for line in analysis.report.summary.splitlines() if line.strip()]
-    profile = "".join(f'<p>{escape(paragraph)}</p>' for paragraph in summary_paragraphs)
+    source_labels = {"model": "本轮调用模型", "cache": "复用缓存结果"}
+    source_label = source_labels.get(analysis.analysis_source or "", "")
+    source_note = f'<p class="score-note">{source_label}</p>' if source_label else ''
+    interview = _report_appendix("面试提问与追问", f'<div class="question-grid">{questions or "<p>暂无面试问题。</p>"}</div>')
+    detail_sections = projects_html + matching_html + scores_html + interview + checks_html
     hero = f"""
 <div class="overview">
 <header class="hero"><div><p class="eyebrow">{escape(' · '.join(part for part in (role, theme) if part))}</p><h1>{name}</h1>
-{score_note}</div>
+<p class="hero-context">{escape(points[0])}</p>{score_note}{source_note}</div>
 <div class="score {tone}">{rating_html}</div></header>
-<section class="candidate-overview"><h2>候选人总结</h2><div class="profile">{profile}</div>
-<div class="overview-grid">{quick_cards}</div>{first_question}{observations}</section>
+<section class="candidate-overview"><h2>候选人总结</h2>
+<div class="overview-grid">{quick_cards}</div>{summary_details}</section>
 </div>
 {detail_sections}
 """
@@ -252,8 +310,7 @@ def html_report(candidate: CandidateResult, theme: str, role: str = "", preview_
 *{box-sizing:border-box}body{margin:0;background:#f1f4f5;color:#223437;font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif}
 main{max-width:1120px;margin:auto;padding:30px 24px 54px}h1,h2,h3,p{margin:0;overflow-wrap:anywhere}
 .hero{display:flex;align-items:center;justify-content:space-between;gap:24px;background:#173d3d;color:white;border-radius:19px;padding:26px 30px}
-.eyebrow{color:#b7dcd3;font-size:13px}.hero h1{font-size:36px;line-height:1.2;margin:5px 0}.profile{font-size:16px;margin-bottom:12px;max-width:75ch}
-.requirements{padding:clamp(14px,3vw,24px);background:#edf4f2;border:1px solid #dce5e4;border-radius:14px}
+.eyebrow{color:#b7dcd3;font-size:13px}.hero h1{font-size:36px;line-height:1.2;margin:5px 0}.hero-context{color:#d9efe9}
 .requirements-note{font-size:14px;font-weight:650;color:#315145;margin:0 0 12px}
 .score-note{font-size:12px;color:#cce7e0;margin-top:5px}
 .score{background:#e6f4ec;color:#114837;min-width:132px;padding:10px 14px;border-radius:12px;display:grid;text-align:center;font-size:13px;font-weight:650}
@@ -261,24 +318,35 @@ main{max-width:1120px;margin:auto;padding:30px 24px 54px}h1,h2,h3,p{margin:0;ove
 .score strong{font-size:37px;line-height:1.17}.score small{font-size:13px;font-weight:500}
 .score strong.deferred{font-size:16px}
 h2{font-size:20px;margin-bottom:10px}h3{font-size:14px}section{margin-top:20px}
-.detail,.interview{background:white;border:1px solid #dce5e4;border-radius:12px}
+.detail,.report-appendix{background:white;border:1px solid #dce5e4;border-radius:12px}
 .candidate-overview{padding:clamp(16px,3vw,28px);background:white;border:1px solid #dce5e4;border-radius:18px}
-.candidate-overview .profile{color:#314743;margin-bottom:18px;line-height:1.75}
-.profile p+p{margin-top:12px}
-.overview-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
-.overview-card{padding:16px 18px;border:1px solid;border-radius:12px;border-left-width:4px;break-inside:avoid}
-.overview-card h3{font-size:16px;margin-bottom:7px}
+.overview-grid,.project-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.overview-card{padding:12px 13px;border:1px solid;border-radius:11px;break-inside:avoid}
+.overview-card h3{display:flex;align-items:center;gap:7px;font-size:14px;margin-bottom:5px}
+.overview-card h3 span{padding:2px 6px;border-radius:5px;background:#ffffffaf;font-size:12px;font-variant-numeric:tabular-nums}
+.overview-card p{font-size:14px;color:#263b39}
+.overview-card.experience{color:#234d76;background:#eef5fc;border-color:#d2e1f3}
 .overview-card.highlight{color:#09513d;background:#e9f8ef;border-color:#a3d8b7;border-left-color:#197853}
 .overview-card.gap{color:#713f0b;background:#fff5d9;border-color:#efd18c;border-left-color:#b97916}
 .overview-question{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:14px;padding:12px 14px;background:#f2f7f6;border-radius:10px}
 summary{cursor:pointer;font-weight:650;color:#22675b}summary:focus-visible{outline:2px solid #22675b;outline-offset:3px}
-.interview{padding:20px clamp(12px,3vw,24px)}.question-grid{display:grid;gap:12px}
+.report-appendix{margin-top:8px;padding:9px 13px}.report-appendix:first-of-type{margin-top:15px}
+.report-appendix>summary h2{display:inline-block;margin:0;font-size:15px}.report-appendix[open]>summary{margin-bottom:10px}
+.question-grid{display:grid;gap:12px}
 .question{border:1px solid #d5e5e4;border-radius:12px;background:#f7faf9;padding:14px 16px}
 .question header{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-bottom:8px}
 .question h3{font-size:15px;color:#1b5049}
 .badge{background:#e7f0ed;border-radius:12px;color:#2c5a53;padding:2px 8px;font-size:11px;font-weight:650}
-.project.detail{padding:14px 16px}.project h3{font-size:17px;display:flex;flex-wrap:wrap;align-items:center;gap:7px}
-.project-direct{background:#e6f4ec;color:#114837}.project-gap{background:#fff0cd;color:#704313}
+.project.detail{padding:14px 16px;margin-bottom:10px;border-left-width:4px}.project h3{font-size:17px;display:flex;flex-wrap:wrap;align-items:center;gap:7px}
+.project-card-direct{border-left-color:#4e9b72}.project-direct{background:#e6f4ec;color:#114837}
+.project-card-transferable{border-left-color:#6091b9}.project-transferable{background:#eaf2fb;color:#234d76}
+.project-card-gap{border-left-color:#c68b39}.project-gap{background:#fff0cd;color:#704313}
+.project-grid{margin:10px 0 0}.project-grid>div{padding:8px 10px;border-radius:8px;background:#f3f7f6;overflow-wrap:anywhere}
+.project-grid>div:last-child{background:#fff8e9}.project-grid dt{font-weight:700;font-size:13px}.project-grid dd{margin:2px 0 0;font-size:14px}
+.project-outcome{font-size:13px;color:#304c47}
+.match-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:10px}
+.match-card{min-width:0;padding:11px 13px;border:1px solid #dce5e4;background:#f5f8f7;border-radius:11px}
+.match-card>strong{display:block;margin:3px 0;font-size:21px;color:#184f46;font-variant-numeric:tabular-nums}.match-card p{font-size:14px;color:#39534e}
 .first-question{font-size:17px;line-height:1.5;font-weight:650;color:#283c41}
 .follow-ups{list-style:none;margin:10px 0 0;padding:0 0 0 12px;border-left:2px solid #a7d3c4}
 .follow-ups li+li,.context p{margin-top:5px}.follow-ups strong,.follow-ups span{font-size:12px;margin-right:7px;color:#37675e}
@@ -288,7 +356,7 @@ summary{cursor:pointer;font-weight:650;color:#22675b}summary:focus-visible{outli
 .observation{padding:14px 16px;background:#f9fcfa;border:1px solid #dce5e4;border-left:4px solid #267666;border-radius:10px;break-inside:avoid}
 .observation.gap{background:#fffaf0;border-color:#f1dfbb;border-left-color:#b48036}.observation.gap h3{color:#704313}
 .observation h3{font-size:18px;color:#173d3d;margin-bottom:5px}.attention{color:#704313;background:#fff5dc;padding:5px 8px;margin-top:6px;border-radius:5px;font-size:13px}
-@media(max-width:680px){.observations,.overview-grid{grid-template-columns:1fr}}
+@media(max-width:680px){.observations,.overview-grid,.project-grid,.match-grid{grid-template-columns:1fr}}
 .detail{padding:9px 13px;margin-bottom:6px}.detail p{margin-top:5px}
 @media(max-width:680px){main{padding:15px 12px}.hero{padding:16px;gap:12px;align-items:flex-start}.hero h1{font-size:24px}.score{min-width:95px}.score strong{font-size:26px}}
 @media print{body{background:white;font-size:11px}main{padding:0}.hero,.overview-card{print-color-adjust:exact}.detail,.question{break-inside:avoid}}
@@ -309,6 +377,10 @@ def word_report(candidate: CandidateResult, theme: str, role: str = "") -> bytes
     assert analysis and analysis.report
     match = analysis.match_summary
     rating, _ = report_rating(analysis)
+    current = candidate.outcome
+    if current and current.current_score is not None:
+        label = "当前分" if current.confirmed_at else "简历证据分"
+        rating = f"{LABELS[current.status]} · {label} {current.current_score} / 100 · {match_level(current.current_score)[0]}"
     doc.add_heading(_xml_text(candidate.name or candidate.file_name), 1)
     if match:
         if role or theme:
@@ -319,7 +391,11 @@ def word_report(candidate: CandidateResult, theme: str, role: str = "") -> bytes
         doc.add_paragraph(SCORE_NOTE)
     else:
         doc.add_paragraph(_xml_text(" · ".join(part for part in (role, theme, rating) if part)))
-    required = _required_review(analysis)
+    if current and current.confirmed_at and current.current_score is not None:
+        initial = current.initial_score if current.initial_score is not None else "—"
+        doc.add_paragraph(_xml_text(f"已确认复评 {initial} → {current.current_score} 分。确认时间 {current.confirmed_at}。"))
+        doc.add_paragraph("分项原文保留初评依据。")
+    required = current.reason if current and current.confirmed_at else _required_review(analysis)
     if required:
         doc.add_paragraph(_xml_text(required))
     doc.add_heading("候选人亮点与差距", 1)

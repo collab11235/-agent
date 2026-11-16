@@ -24,7 +24,7 @@ def interview_draft(
         suggestions[suggestion.name] = suggestion
     return InterviewDraft(
         exchanges=exchanges,
-        original_score=analysis.fit_score,
+        original_score=analysis.match_summary.evidence_score if analysis.match_summary else analysis.fit_score,
         dimensions=[
             InterviewDimension(
                 name=item.name, label=item.label, max_points=item.max_points, original_score=original.get(item.name),

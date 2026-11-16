@@ -25,6 +25,7 @@ export interface GraduationYearInfo {
 }
 
 export interface CandidateProgress {
+  outcome?: CandidateOutcome | null
   candidateId: string
   fileName: string
   name?: string
@@ -53,10 +54,13 @@ export interface AnalysisTheme {
 }
 
 export interface Evaluation {
+  analysis_source?: 'model' | 'cache' | null
+  jd_warnings?: string[]
   fit_score: number | null
   dimensions: ({ name: string; score: number; reason: string; gap?: string } & Citation)[]
   rubric: ScoringDimension[]
   required_checks?: RequirementCheck[]
+  customer_checks?: RequirementCheck[]
   common_questions?: InterviewQuestion[]
   match_summary?: { evidence_score: number; covered_points?: number; verdict: MatchVerdict; reason: string } | null
   report?: {
@@ -66,15 +70,25 @@ export interface Evaluation {
     candidate_questions?: string[]
     project_matches?: ({
       title: string; relation: 'direct' | 'transferable' | 'gap'
-      relevance: string; gap: string; requirements: string[]
+      relevance: string; gap: string; requirements: string[]; contribution?: string; outcome?: string
     } & Citation)[]
   }
 }
 
 export type MatchVerdict = 'gate_conflict' | 'needs_review' | 'strong' | 'moderate' | 'low'
+export type OutcomeStatus = 'advance' | 'priority_review' | 'information_needed' | 'filtered' | 'other'
+export interface CandidateOutcome {
+  initial_score: number | null
+  current_score: number | null
+  confirmed_at: string | null
+  status: OutcomeStatus
+  reason: string
+}
 
 export interface Citation {
   evidence: string
+  evidence_status?: 'verified' | 'unverified' | null
+  evidence_refs?: Citation[]
   location?: { label: string; page?: number | null; excerpt?: string } | null
 }
 
@@ -83,6 +97,7 @@ export interface RequirementCheck extends Citation {
   status: 'supported' | 'partial' | 'missing' | 'conflict'
   reason: string
   hard_gate?: boolean
+  decision_role?: 'screen' | 'interview' | null
 }
 
 export interface InterviewQuestion extends Citation {
@@ -151,6 +166,7 @@ export interface WSResultMsg {
   candidate_id: string
   result: {
     candidate_id: string
+    outcome?: CandidateOutcome | null
     file_name: string
     name?: string
     email?: string
@@ -233,8 +249,25 @@ export type ReportFormat = 'html' | 'docx'
 export type AppStep = 'jd' | 'upload' | 'processing' | 'results'
 
 export type BatchStatus = 'pending' | 'reviewed' | 'archived'
-export type BatchCounts = { passed: number; scored: number; review: number; filtered: number; other: number }
-export interface BatchSummary {
+export type BatchCounts = { passed: number; scored: number; review: number; filtered: number; other: number; high: number; advance: number; information_needed: number }
+export interface HistoryJobVersion {
+  job_name: string
+  jd_version: string
+  jd_known: boolean
+  rubric_version: string
+}
+export interface HistoryCandidate extends HistoryJobVersion {
+  batch_id: string
+  batch_title: string
+  created_at: string
+  candidate_id: string
+  file_name: string
+  name: string | null
+  has_report: boolean
+  resume_fingerprint: string | null
+  outcome: CandidateOutcome
+}
+export interface BatchSummary extends HistoryJobVersion {
   id: string
   title: string
   role: string

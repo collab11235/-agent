@@ -6,20 +6,34 @@ const requirementLabels: Record<RequirementCheck['status'], string> = {
 const topicLabels = { jd: '岗位缺口', project: '项目缺口', theme: '主题缺口', focus: '面试重点' }
 const questionSources = { personal: '候选人专属', common: '同岗通用' }
 export const matchVerdictLabels = {
-  gate_conflict: '不符合岗位门槛', needs_review: '需核实',
-  strong: '适合进一步面试', moderate: '可进一步了解', low: '匹配度偏低',
+  gate_conflict: '不符合岗位门槛', needs_review: '需核实后再判断',
+  strong: '可推进，带问题面试', moderate: '可推进，带问题面试', low: '匹配度偏低',
 }
 const projectLabels = { direct: '直接匹配', transferable: '经验可迁移', gap: '仍有关键缺口' }
+const projectStyles = {
+  direct: { card: 'border-l-emerald-500', badge: 'bg-emerald-100 text-emerald-900', order: 0 },
+  transferable: { card: 'border-l-blue-400', badge: 'bg-blue-100 text-blue-900', order: 1 },
+  gap: { card: 'border-l-amber-500', badge: 'bg-amber-100 text-amber-900', order: 2 },
+}
+const summaryCards = [
+  { label: '过往经历', style: 'border-blue-200 bg-blue-50 text-blue-950' },
+  { label: '岗位亮点', style: 'border-emerald-200 bg-emerald-50 text-emerald-950' },
+  { label: '优先核实', style: 'border-amber-200 bg-amber-50 text-amber-950' },
+]
 const isGap = (label: string) => /缺口|差距|不足|短板|待核/.test(label)
+function shortSentence(text: string) {
+  const line = text.trim().match(/^[^。！？!?\r\n]+[。！？!?]?/)?.[0] || text.trim()
+  return [...line].length <= 82 ? line : `${[...line].slice(0, 81).join('').trimEnd()}…`
+}
 
-function Source({ citation, previewUrl }: { citation: Citation; previewUrl?: string }) {
+function Source({ citation, previewUrl, label }: { citation: Citation; previewUrl?: string; label?: string }) {
   if (!citation.evidence) return null
   const { location, evidence } = citation
   const quote = evidence.trim().replace(/\s+/g, ' ')
   const excerpt = location?.excerpt || quote
   const start = excerpt.indexOf(quote)
   return <details className="mt-1">
-    <summary className="cursor-pointer text-sm font-medium text-blue-700">{location?.label || '简历原文'}</summary>
+    <summary className="cursor-pointer text-sm font-medium text-blue-700">{label || location?.label || '简历原文'}</summary>
     <blockquote className="mt-1 whitespace-pre-wrap border-l-2 border-slate-200 pl-3 text-sm text-slate-700">
       {start < 0 ? evidence : <>{excerpt.slice(0, start)}<mark className="bg-amber-100">{quote}</mark>{excerpt.slice(start + quote.length)}</>}
     </blockquote>
@@ -27,6 +41,7 @@ function Source({ citation, previewUrl }: { citation: Citation; previewUrl?: str
       className="mt-2 inline-block text-sm font-medium text-blue-700 underline"
       href={`${previewUrl}#page=${location.page}`} target="_blank" rel="noreferrer"
     >打开 PDF 第 {location.page} 页</a>}
+    {citation.evidence_refs?.map((ref, index) => <Source key={index} citation={ref} previewUrl={previewUrl} label={`补充原文 ${index + 1}`} />)}
   </details>
 }
 
@@ -149,10 +164,19 @@ export function CandidateBrief({ analysis, previewUrl, editor }: {
   const deferred = checks.some(check => check.status !== 'supported')
   const pendingGate = checks.find(check => check.hard_gate && check.status === 'conflict') ||
     checks.find(check => check.hard_gate && check.status !== 'supported')
-  const priorityCheck = pendingGate || checks.find(check => check.status !== 'supported')
-  const mainGap = priorityCheck ? `${priorityCheck.requirement}：${priorityCheck.reason || requirementLabels[priorityCheck.status]}`
-    : report.observations.find(item => isGap(item.label))?.finding || analysis.dimensions.find(item => item.gap)?.gap
-  const highlights = report.observations.filter(item => !isGap(item.label)).slice(0, 2)
+  const mainGap = report.observations.find(item => isGap(item.label))?.finding || report.project_matches?.find(project => project.gap)?.gap
+  const highlights = report.observations.find(item => !isGap(item.label))?.finding
+  const summaryLines = report.summary.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+  const points = ['简历未提供可概括的经历。', highlights || '暂无可核对的亮点。',
+    mainGap || '未列出具体缺口，结合分项依据核对。',
+  ].map((fallback, index) => shortSentence(summaryLines[index] || fallback))
+  const projects = [...(report.project_matches || [])].sort((a, b) => projectStyles[a.relation].order - projectStyles[b.relation].order)
+  const customers = analysis.customer_checks || []
+  const customerHits = customers.filter(check => check.status === 'supported').length
+  const customerPending = customers.find(check => check.status !== 'supported')
+  const score = match?.evidence_score ?? analysis.fit_score
+  const verdict = match ? matchVerdictLabels[match.verdict] : score == null ? '待复核' :
+    score >= 80 ? '高度匹配' : score >= 60 ? '中度匹配' : '低度匹配'
   const firstQuestion = groupQuestions(report.questions, analysis.common_questions || [])[0]?.[0]?.question.question
   const observations = report.observations.length > 0 && <div className="grid gap-3 sm:grid-cols-2">{report.observations.map((item, index) => {
     const gap = isGap(item.label)
@@ -179,51 +203,73 @@ export function CandidateBrief({ analysis, previewUrl, editor }: {
     <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6">
       <div className="space-y-2">
         <h3 className="text-lg font-semibold text-slate-900">候选人总结</h3>
-        {report.summary && <p className="text-base leading-relaxed text-slate-700">{report.summary}</p>}
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <article className="space-y-2 rounded-xl border border-l-4 border-emerald-200 border-l-emerald-600 bg-emerald-50 p-4 text-emerald-950">
-          <h4 className="text-base font-semibold">主要亮点</h4>
-          {highlights.length ? <ul className="list-disc space-y-1.5 pl-4">
-            {highlights.map((item, index) => <li key={index}>{item.finding}</li>)}
-          </ul> : <p>暂无可核对的亮点。</p>}
-        </article>
-        <article className="space-y-2 rounded-xl border border-l-4 border-amber-200 border-l-amber-500 bg-amber-50 p-4 text-amber-950">
-          <h4 className="text-base font-semibold">差距与优先核验</h4>
-          <p>{mainGap || '未列出具体缺口，结合分项依据核对。'}</p>
-        </article>
+      <div className="grid gap-2 sm:grid-cols-3">
+        {summaryCards.map(({ label, style }, index) => <article key={label} className={`min-w-0 rounded-xl border p-3 ${style}`}>
+          <h4 className="flex items-center gap-2 font-semibold"><span className="rounded-md bg-white/70 px-1.5 py-0.5 text-xs tabular-nums">0{index + 1}</span>{label}</h4>
+          <p className="mt-1 break-words leading-relaxed text-slate-800">{points[index]}</p>
+        </article>)}
       </div>
-      {firstQuestion && <p className="rounded-lg bg-slate-100 px-4 py-3 text-slate-800"><strong>首要面试问题　</strong>{firstQuestion}</p>}
-      {observations && (match ? <details>
-        <summary className="mb-2 cursor-pointer text-sm font-medium text-blue-700">查看亮点与差距的简历依据</summary>
+      {(firstQuestion || observations) && <details>
+        <summary className="mb-2 cursor-pointer text-sm font-medium text-blue-700">查看总结依据与首要面试问题</summary>
         {observations}
-      </details> : observations)}
+        {firstQuestion && <p className="mt-2 rounded-lg bg-slate-100 px-4 py-3 text-slate-800"><strong>首要面试问题　</strong>{firstQuestion}</p>}
+      </details>}
     </section>
-    {!match && <Questions personal={report.questions} common={analysis.common_questions || []} previewUrl={previewUrl} editor={editor} />}
-    {checks.length > 0 && <details className="space-y-2">
-      <summary className="cursor-pointer font-medium text-blue-700">
-        岗位必备项{(match ? Boolean(pendingGate) : deferred) && <span className="ml-2 rounded bg-amber-100 px-2 py-1 text-amber-900">{match ? '优先核验' : '评分暂缓'}</span>}
-      </summary>
-      <ul className="space-y-2">{checks.map(check => <li key={check.requirement} className="rounded-lg bg-slate-50 p-3">
-        <strong>{check.requirement}</strong>
-        {check.hard_gate && <span className="ml-2 text-xs text-slate-600">硬性条件</span>}
-        <span className={`ml-2 ${check.status === 'supported' ? 'text-emerald-800' : 'text-amber-800'}`}>
-          {requirementLabels[check.status]}
-        </span>
-        {check.reason && <p className="text-slate-700">{check.reason}</p>}
-        <Source citation={check} previewUrl={previewUrl} />
-      </li>)}</ul>
-    </details>}
-    {analysis.dimensions.length > 0 && <details open={Boolean(match)}>
+    {(match || projects.length > 0) && <section className="space-y-3">
+      <h3 className="work-heading">过往项目与岗位对照</h3>
+      {!projects.length && <p className="text-slate-600">简历中暂未找到可核对的相关项目。</p>}
+      {projects.map((project, index) => {
+        const pending = project.evidence_status === 'unverified'
+        const style = projectStyles[pending ? 'gap' : project.relation]
+        const fields = [
+          { label: '对应 JD', value: project.requirements.join('、') || '详见匹配依据' },
+          { label: project.contribution ? '本人贡献' : '匹配依据', value: project.contribution || project.relevance },
+          { label: '待核实', value: project.gap || '暂无明确待核实事项' },
+        ]
+        return <article key={`${project.title}-${index}`} className={`rounded-xl border border-l-4 border-slate-200 bg-white p-4 ${style.card}`}>
+          <h4 className="flex flex-wrap items-center gap-2 text-base font-semibold text-slate-900">
+            {project.title}<span className={`rounded-full px-2 py-0.5 text-xs font-medium ${style.badge}`}>{pending ? '匹配待核实' : projectLabels[project.relation]}</span>
+          </h4>
+          <dl className="mt-3 grid gap-2 sm:grid-cols-3">{fields.map(({ label, value }, i) => <div key={label} className={`min-w-0 rounded-lg px-3 py-2 ${i === 2 ? 'bg-amber-50' : 'bg-slate-50'}`}>
+            <dt className="text-xs font-semibold text-slate-700">{label}</dt><dd className="mt-1 break-words text-slate-800">{value}</dd>
+          </div>)}</dl>
+          {project.outcome && <p className="mt-2 text-slate-700"><strong>交付成果　</strong>{project.outcome}</p>}
+          <Source citation={project} previewUrl={previewUrl} label="查看简历原文" />
+        </article>
+      })}
+    </section>}
+    <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6">
+      <h3 className="work-heading">匹配结论</h3>
+      {analysis.jd_warnings?.map(warning => <p key={warning} className="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">{warning}</p>)}
+      <div className={`grid gap-2 ${customers.length ? 'sm:grid-cols-2' : ''}`}>
+        <article className="min-w-0 rounded-xl border border-emerald-100 bg-emerald-50/50 p-3">
+          <h4 className="font-semibold text-slate-800">岗位匹配</h4>
+          <p className="mt-1 text-lg font-bold tabular-nums text-emerald-950">{score != null ? `${score} / 100 · ` : ''}{verdict}</p>
+          <p className="mt-1 break-words text-slate-700">{points[1]} {points[2]}</p>
+        </article>
+        {customers.length > 0 && <article className="min-w-0 rounded-xl border border-emerald-100 bg-emerald-50/50 p-3">
+          <h4 className="font-semibold text-slate-800">客户明确提出的要求</h4>
+          <p className="mt-1 text-lg font-bold tabular-nums text-emerald-950">{customerHits} / {customers.length} 项有证据</p>
+          <p className="mt-1 break-words text-slate-700">{customerPending ? `${requirementLabels[customerPending.status]} · ${customerPending.requirement}` : '各项均有简历证据。'}</p>
+          <details className="mt-2"><summary className="cursor-pointer text-sm font-medium text-blue-700">查看客户要求对照</summary>
+            <ul className="mt-1 list-disc space-y-1 pl-5">{customers.map(check => <li key={check.requirement}>
+              {check.requirement} · {requirementLabels[check.status]}<Source citation={check} previewUrl={previewUrl} />
+            </li>)}</ul>
+          </details>
+        </article>}
+      </div>
+    </section>
+    {analysis.dimensions.length > 0 && <details className="rounded-lg border border-slate-200 bg-white p-3">
       <summary className="cursor-pointer font-medium text-blue-700">{match ? '岗位要求与评分依据' : '全部评分依据'}</summary>
       <ul className="mt-2 space-y-3">{analysis.dimensions.map(dimension => {
         const meta = analysis.rubric.find(item => item.name === dimension.name)
         return <li key={dimension.name} className={match ? 'rounded-lg border border-slate-200 p-3' : undefined}>
-          <strong>{meta?.label || dimension.name} · {dimension.score}{meta && ` / ${meta.max_points}`}</strong>
+          <strong>{meta?.label || dimension.name} · {dimension.evidence_status === 'unverified' ? '引用待核实，暂不计分' : `${dimension.score}${meta ? ` / ${meta.max_points}` : ''}`}</strong>
           {match && meta?.description && <p className="mt-1"><strong>岗位考察　</strong>{meta.description}</p>}
           <p>{match && <strong>得分原因　</strong>}{dimension.reason}</p>
           {dimension.gap && <p><strong>尚缺证据　</strong>{dimension.gap}</p>}
-          {match && !dimension.evidence && <p className="text-slate-600">简历未提供可核对的原文。</p>}
+          {match && !dimension.evidence && dimension.evidence_status !== 'unverified' && <p className="text-slate-600">简历未提供可核对的原文。</p>}
           <Source citation={dimension} previewUrl={previewUrl} />
           {!!meta?.anchors?.length && <details className="mt-1">
             <summary className="cursor-pointer text-sm font-medium text-blue-700">查看评分标准</summary>
@@ -232,19 +278,25 @@ export function CandidateBrief({ analysis, previewUrl, editor }: {
         </li>
       })}</ul>
     </details>}
-    {(match || !!report.project_matches?.length) && <section className="space-y-3">
-      <h3 className="work-heading">过往项目与岗位对照</h3>
-      {!report.project_matches?.length && <p className="text-slate-600">简历中暂未找到可核对的相关项目。</p>}
-      <div className="grid gap-3 sm:grid-cols-2">{report.project_matches?.map((project, index) =>
-        <article key={index} className="rounded-lg border border-slate-200 p-4">
-          <h4 className="font-semibold">{project.title} <span className="ml-1 rounded-full bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-900">{projectLabels[project.relation]}</span></h4>
-          {!!project.requirements.length && <p className="mt-2"><strong>对照岗位要求　</strong>{project.requirements.join('、')}</p>}
-          <p className="mt-1"><strong>关联　</strong>{project.relevance}</p>
-          {project.gap && <p className="mt-1"><strong>仍需核验　</strong>{project.gap}</p>}
-          {project.evidence ? <Source citation={project} previewUrl={previewUrl} /> : <p className="mt-1 text-slate-600">简历未提供可核对的原文。</p>}
-        </article>,
-      )}</div>
-    </section>}
-    {match && <Questions personal={report.questions} common={analysis.common_questions || []} previewUrl={previewUrl} editor={editor} />}
+    {editor ? <Questions personal={report.questions} common={analysis.common_questions || []} previewUrl={previewUrl} editor={editor} /> :
+      <details className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
+        <summary className="cursor-pointer font-medium text-blue-700">面试提问与追问</summary>
+        <Questions personal={report.questions} common={analysis.common_questions || []} previewUrl={previewUrl} />
+      </details>}
+    {checks.length > 0 && <details className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
+      <summary className="cursor-pointer font-medium text-blue-700">
+        岗位必备项{(match ? Boolean(pendingGate) : deferred) && <span className="ml-2 rounded bg-amber-100 px-2 py-1 text-amber-900">{match ? '优先核验' : '评分暂缓'}</span>}
+      </summary>
+      <ul className="space-y-2">{checks.map(check => <li key={check.requirement} className="rounded-lg bg-slate-50 p-3">
+        <strong>{check.requirement}</strong>
+        {check.hard_gate && <span className="ml-2 text-xs text-slate-600">硬性条件</span>}
+        {!check.hard_gate && check.decision_role && <span className="ml-2 text-xs text-slate-600">{check.decision_role === 'screen' ? '需先核实' : '面试补证'}</span>}
+        <span className={`ml-2 ${check.status === 'supported' ? 'text-emerald-800' : 'text-amber-800'}`}>
+          {check.evidence_status === 'unverified' ? '引用待核实' : requirementLabels[check.status]}
+        </span>
+        {check.reason && <p className="text-slate-700">{check.reason}</p>}
+        <Source citation={check} previewUrl={previewUrl} />
+      </li>)}</ul>
+    </details>}
   </div>
 }

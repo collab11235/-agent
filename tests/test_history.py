@@ -11,7 +11,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from agents import resume_agent
+from agents.interview_reassessment import interview_draft
 from core.config import get_settings
+from models.interview import InterviewExchange, InterviewModelOutput
+from models.schemas import DimensionScore, EvaluationResult, ScoringDimension
 from server.routes.history import router
 from server.storage import history
 
@@ -79,6 +82,118 @@ def test_history_reports_download_saved_selection(monkeypatch):
                 "candidate_ids": [high["candidate_id"]], "formats": formats,
             }).status_code == 422
         assert client.post(f"{url}/reports", json={"candidate_ids": [], "formats": ["docx"]}).status_code == 422
+
+
+def test_history_index_and_export_follow_confirmed_scores(monkeypatch):
+    dimension = {"name": "delivery", "label": "Delivery", "description": "Delivery", "max_points": 100}
+    config = {"job_name": "Engineer", "job_description": "Build workflows",
+              "scoring_schema": {"dimensions": [dimension]}}
+
+    def candidate(score, verdict, evidence="Deployed a workflow"):
+        return {
+            "candidate_id": str(uuid4()), "file_name": "sample.docx", "score": score, "stage": "done",
+            "has_report": True, "analysis": {"fit_score": score, "explanation": [], "rubric": [dimension],
+                "dimensions": [{"name": "delivery", "score": score, "reason": "Delivery", "evidence": evidence}],
+                "match_summary": {"verdict": verdict, "evidence_score": score,
+                                  "covered_points": 100 if evidence else 0, "reason": "Initial evidence"},
+                "report": {"summary": "Sample report"}},
+        }
+
+    promoted, demoted = candidate(76, "moderate"), candidate(86, "strong")
+    low, missing, priority = candidate(30, "low"), candidate(30, "needs_review", ""), candidate(85, "needs_review")
+
+    def draft(original, proposed):
+        return {"revision": 1, "draft": {"original_score": original, "exchanges": [], "follow_ups": [],
+                "dimensions": [{"name": "delivery", "label": "Delivery", "max_points": 100,
+                                "original_score": original, "suggestion": {"name": "delivery", "score": proposed,
+                                    "quote": "I described my deployment", "exchange_index": 1, "reason": "Interview"}}]}}
+
+    def batch(candidates, reviews, configuration):
+        return {"id": str(uuid4()), "role": "Engineer", "title": "Engineer", "theme": "General",
+                "created_at": "2026-11-16T00:00:00+00:00", "total": len(candidates),
+                "configuration": configuration, "candidates": candidates, "interview_reviews": reviews}
+
+    first = batch([promoted, low, missing, priority], {promoted["candidate_id"]: draft(76, 84)}, config)
+    second = batch([demoted], {demoted["candidate_id"]: draft(86, 72)},
+                   {**config, "job_description": "Build\r\nworkflows", "decision_policy": "version-2"})
+    batches = {row["id"]: row for row in (first, second)}
+
+    def save_review(key, candidate_id, revision, values):
+        saved = {**values, "revision": revision + 1}
+        batches[str(key)]["interview_reviews"][str(candidate_id)] = saved
+        return saved
+
+    monkeypatch.setattr(get_settings(), "DATABASE_URL", "postgresql://unused")
+    monkeypatch.setattr(history, "get_batch", lambda key: batches.get(str(key)))
+    monkeypatch.setattr(history, "list_candidate_batches", lambda: list(batches.values()))
+    monkeypatch.setattr(history, "save_interview_review", save_review)
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as client:
+        def index():
+            response = client.get("/api/history/candidate-index")
+            assert response.status_code == 200
+            return {item["candidate_id"]: item for item in response.json()["candidates"]}
+
+        before = index()
+        assert before[promoted["candidate_id"]]["outcome"]["current_score"] == 76
+        assert before[promoted["candidate_id"]]["jd_version"] == before[demoted["candidate_id"]]["jd_version"]
+        assert before[promoted["candidate_id"]]["rubric_version"] != before[demoted["candidate_id"]]["rubric_version"]
+        assert [before[row["candidate_id"]]["outcome"]["status"] for row in (low, missing, priority)] == [
+            "filtered", "information_needed", "priority_review",
+        ]
+        selections = []
+        for group, candidate_row, expected in ((first, promoted, 84), (second, demoted, 72)):
+            cid = candidate_row["candidate_id"]
+            response = client.post(f"/api/history/{group['id']}/candidates/{cid}/interview/confirm",
+                                   json={"revision": 1, "dimensions": ["delivery"]})
+            assert response.status_code == 200, response.text
+            assert response.json()["confirmed"]["score"] == expected
+            selections.append({"batch_id": group["id"], "candidate_id": cid})
+
+        after = index()
+        assert [after[row["candidate_id"]]["outcome"]["current_score"] for row in (promoted, demoted)] == [84, 72]
+        assert after[promoted["candidate_id"]]["outcome"]["initial_score"] == 76
+        assert after[promoted["candidate_id"]]["outcome"]["confirmed_at"]
+        assert client.get("/api/history").json()["stats"]["high"] == 2
+        assert client.get(f"/api/history/{second['id']}").json()["counts"]["high"] == 0
+
+        response = client.post("/api/history/candidate-reports", json={
+            "candidates": selections + selections[:1], "formats": ["html", "docx"],
+        })
+        assert response.status_code == 200, response.text
+        with ZipFile(io.BytesIO(response.content)) as archive:
+            html_first, word_first, html_second, word_second = archive.namelist()
+            assert "76 → 84" in archive.read(html_first).decode()
+            assert "86 → 72" in archive.read(html_second).decode()
+            for name, change in ((word_first, "76 → 84"), (word_second, "86 → 72")):
+                doc = Document(io.BytesIO(archive.read(name)))
+                assert any(change in paragraph.text for paragraph in doc.paragraphs)
+
+
+def test_interview_draft_requires_relevant_answer_quotes_and_bounded_scores():
+    names = ["workflow", "integration", "delivery", "impact"]
+    analysis = EvaluationResult(
+        fit_score=40, explanation=[],
+        rubric=[ScoringDimension(name=name, label=name, description=name, max_points=25) for name in names],
+        dimensions=[DimensionScore(name=name, score=10, reason="Initial evidence") for name in names],
+    )
+    exchanges = [
+        InterviewExchange(question="你如何防止同一笔订单重复退款？", answer="我用工单号做幂等键。",
+                          reference="超时后先向支付接口查询退款状态。"),
+        InterviewExchange(kind="candidate", question="团队怎么验证上线？", answer="每周执行回归测试。"),
+    ]
+    suggestions = InterviewModelOutput.model_validate({"dimensions": [
+        {"name": "workflow", "score": 19, "exchange_index": 1, "quote": "我用工单号做幂等键。", "reason": "实际回答"},
+        {"name": "integration", "score": 19, "exchange_index": 1,
+         "quote": "超时后先向支付接口查询退款状态。", "reason": "误引参考答案"},
+        {"name": "delivery", "score": 19, "exchange_index": 2, "quote": "每周执行回归测试。", "reason": "误引面试官回答"},
+        {"name": "impact", "score": 26, "exchange_index": 1, "quote": "我用工单号做幂等键。", "reason": "超过维度上限"},
+    ]})
+
+    draft = interview_draft(analysis, exchanges, suggestions)
+    assert draft.original_score == 40
+    assert {row.name: row.suggestion.score for row in draft.dimensions if row.suggestion} == {"workflow": 19}
 
 
 @pytest.mark.skipif(not os.environ.get("HOPEWISE_TEST_DATABASE_URL"), reason="requires isolated PostgreSQL")
