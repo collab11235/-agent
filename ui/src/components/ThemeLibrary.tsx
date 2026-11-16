@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
+import { WorkbenchDialog } from './WorkbenchDialog'
 import type { AnalysisTheme, ScoringDimension } from '../types'
 
 export interface ThemeItem {
@@ -47,7 +48,7 @@ export function ThemeLibrary({ items, refresh, onSelect }: {
       <div><h1 className="work-title">分析主题</h1><p className="work-muted mt-1">保存常用的核验重点，分析时一键选用。</p></div>
       <button className="work-button work-primary" onClick={() => edit(blank)} disabled={busy}>创建主题</button>
     </div>
-    {message && <p role="status" className="rounded-lg bg-blue-50 text-blue-900 p-3 text-sm">{message}</p>}
+    {message && !draft && <p role="status" className="rounded-lg bg-blue-50 text-blue-900 p-3 text-sm">{message}</p>}
     <input className="work-input w-full" type="search" aria-label="搜索主题" placeholder="搜索主题名称或核验重点" value={search} onChange={e => setSearch(e.target.value)} />
     <div className="grid gap-4 sm:grid-cols-2">
       {rows.map(item => <article className="work-card space-y-2" key={item.id}>
@@ -71,7 +72,13 @@ export function ThemeLibrary({ items, refresh, onSelect }: {
       </article>)}
       {!rows.length && <p className="work-muted">没有符合条件的主题。</p>}
     </div>
-    {draft && <form className="work-card space-y-4" onSubmit={e => {
+    {draft && <WorkbenchDialog title={draft.id ? '编辑主题' : '创建主题'}
+      description="调整主题总结和候选人画像，核对后保存。"
+      busy={busy} onClose={() => setDraft(null)} footer={<>
+        <button type="button" className="work-button" disabled={busy} onClick={() => setDraft(null)}>取消</button>
+        <button type="submit" form="theme-editor-form" disabled={busy} className="work-button work-primary">{busy ? '处理中…' : '保存主题'}</button>
+      </>}>
+    <form id="theme-editor-form" className="space-y-4" onSubmit={e => {
       e.preventDefault()
       if (!draft.theme.title.trim()) return
       void run(async () => {
@@ -83,7 +90,7 @@ export function ThemeLibrary({ items, refresh, onSelect }: {
         setMessage('已保存主题。')
       })
     }}>
-      <h2 className="work-heading">{draft.id ? '编辑主题' : '创建主题'}</h2>
+      {message && <p role="status" className="rounded-lg bg-blue-50 text-blue-900 p-3 text-sm">{message}</p>}
       <fieldset className="space-y-3" disabled={busy}>
         <label className="block text-sm font-medium">用一句话描述你想核实什么
           <textarea className="work-input block w-full mt-1" rows={2} maxLength={2000} value={description}
@@ -99,12 +106,12 @@ export function ThemeLibrary({ items, refresh, onSelect }: {
           })}>从描述生成草稿</button>
         <label className="block text-sm font-medium">主题名称<input required className="work-input block w-full mt-1" value={draft.theme.title} maxLength={60}
           onChange={e => setDraft({ ...draft, theme: { ...draft.theme, title: e.target.value } })} /></label>
-        {(['summary','portrait'] as const).map(field => <label className="block text-sm font-medium" key={field}>
+        <div className="grid gap-3 sm:grid-cols-2">{(['summary','portrait'] as const).map(field => <label className="block text-sm font-medium" key={field}>
           {field === 'summary' ? '主题总结' : '候选人画像'}<textarea className="work-input block w-full mt-1" maxLength={700} value={draft[field]}
-            onChange={e => setDraft({ ...draft, [field]: e.target.value })} />
-        </label>)}
+            rows={4} onChange={e => setDraft({ ...draft, [field]: e.target.value })} />
+        </label>)}</div>
         <details>
-          <summary className="cursor-pointer text-blue-700 font-medium">展开核验要求和评分维度</summary>
+          <summary className="cursor-pointer text-blue-700 font-medium">高级设置 · 核验要求和评分维度</summary>
           <label className="block text-sm font-medium mt-3">核验要求<textarea className="work-input block w-full mt-1" value={draft.theme.focus} maxLength={500}
             onChange={e => setDraft({ ...draft, theme: { ...draft.theme, focus: e.target.value } })} /></label>
           <p className="work-muted my-2">专项维度合计 35 分。</p>
@@ -118,11 +125,7 @@ export function ThemeLibrary({ items, refresh, onSelect }: {
           <button type="button" className="work-button" disabled={(draft.theme.dimensions?.length || 0) >= 8} onClick={() =>
             setDimensions([...(draft.theme.dimensions || []), { name: 'dimension-' + Date.now(), label: '', description: '', max_points: 0 }])}>增加维度</button>
         </details>
-        <div className="flex gap-2">
-          <button className="work-button work-primary">保存主题</button>
-          <button type="button" className="work-button" onClick={() => setDraft(null)}>取消</button>
-        </div>
       </fieldset>
-    </form>}
+    </form></WorkbenchDialog>}
   </section>
 }

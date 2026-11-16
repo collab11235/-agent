@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
-import { deleteHistoryBatch, getHistoryBatch, getHistoryReportUrl, listHistory, updateHistoryBatch } from '../api/client'
-import type { BatchCounts, BatchDetail, BatchStatus, BatchSummary, Stage } from '../types'
+import { isAxiosError } from 'axios'
+import { deleteHistoryBatch, downloadHistoryReports, getHistoryBatch, getHistoryReportUrl, listHistory, updateHistoryBatch } from '../api/client'
+import type { BatchCounts, BatchDetail, BatchStatus, BatchSummary, Stage, WSResultMsg } from '../types'
+import { CandidateReviewDialog } from './CandidateReviewDialog'
 
 const statusLabels: Record<BatchStatus, string> = { pending: '待处理', reviewed: '已复核', archived: '已归档' }
 const resultLabels: Partial<Record<Stage, string>> = { done: '已评分', review: '待复核', filtered: '初筛未通过', error: '处理失败', skipped: '已跳过' }
@@ -13,6 +15,13 @@ const groups: { key: keyof BatchCounts; label: string; color: string }[] = [
 ]
 const formatDate = (value: string) => new Date(value).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 export const formatDuration = (seconds: number) => seconds < 60 ? `${Math.floor(seconds)} 秒` : `${Math.floor(seconds / 60)} 分 ${Math.floor(seconds % 60)} 秒`
+
+function historyError(error: unknown) {
+  if (isAxiosError(error) && error.response?.status === 404 && error.config?.url === '/api/history') {
+    return '当前连接的服务器版本还没有历史记录接口。'
+  }
+  return '历史记录暂不可用，请检查后端连接后重试。'
+}
 
 function Charts({ rows, stats }: { rows: BatchSummary[]; stats: BatchCounts & { total: number } }) {
   let boundary = 0
@@ -57,12 +66,86 @@ function Charts({ rows, stats }: { rows: BatchSummary[]; stats: BatchCounts & { 
   </div>
 }
 
+function HistoryReports({ batch, onReview }: { batch: BatchDetail; onReview: (candidate: WSResultMsg['result']) => void }) {
+  const [selection, setSelection] = useState<string[]>([])
+  const [formats, setFormats] = useState<('html' | 'docx')[]>(['html'])
+  const [downloading, setDownloading] = useState(false)
+  const [downloadError, setDownloadError] = useState(false)
+  const exportable = batch.candidates.filter(candidate => candidate.analysis?.report).map(candidate => candidate.candidate_id)
+  const selected = exportable.filter(id => selection.includes(id))
+  const allSelected = exportable.length > 0 && selected.length === exportable.length
+  const scored = batch.candidates.filter(candidate => candidate.score != null)
+  const unscored = batch.candidates.filter(candidate => candidate.score == null)
+
+  async function download() {
+    setDownloading(true)
+    setDownloadError(false)
+    try {
+      await downloadHistoryReports(batch.id, selected, formats)
+    } catch {
+      setDownloadError(true)
+    } finally {
+      setDownloading(false)
+    }
+  }
+
+  return <>
+    {exportable.length > 0 && <div className="flex flex-wrap items-center gap-3 text-sm">
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={allSelected} disabled={downloading}
+          onChange={event => setSelection(event.target.checked ? exportable : [])} />
+        全选有报告的候选人
+      </label>
+      <fieldset className="flex items-center gap-3" aria-label="报告格式" disabled={downloading}>
+        {([['HTML', 'html'], ['Word', 'docx']] as const).map(([label, format]) => <label key={format} className="flex items-center gap-1">
+          <input type="checkbox" checked={formats.includes(format)} onChange={event => {
+            const checked = event.target.checked
+            setFormats(current => checked ? [...current, format] : current.filter(value => value !== format))
+          }} />{label}
+        </label>)}
+      </fieldset>
+      <button type="button" className="work-button work-primary" disabled={downloading || !selected.length || !formats.length}
+        onClick={() => void download()}>{downloading ? '正在打包…' : `下载 ZIP（${selected.length} 份）`}</button>
+    </div>}
+    {downloadError && <p role="alert" className="work-muted">报告下载失败，请重新下载或打开单人报告确认该报告可读取。</p>}
+    {([['已评分 · 按分数降序', scored], ['未评分', unscored]] as const).map(([label, candidates]) => candidates.length > 0 &&
+      <div className="space-y-2" key={label}>
+        <h3 className="font-medium">{label}（{candidates.length} 人）</h3>
+        <div className="overflow-x-auto"><table className="work-table" aria-label={label}>
+          <thead><tr>{exportable.length > 0 && <th>选择</th>}<th>候选人</th><th>评分</th><th>结果</th><th>报告</th></tr></thead>
+          <tbody>{candidates.map(candidate => {
+            const id = candidate.candidate_id
+            const name = candidate.name || candidate.file_name
+            const report = candidate.analysis?.report
+            return <tr key={id}>
+              {exportable.length > 0 && <td>{report && <input type="checkbox" aria-label={`选择 ${name} 的报告`}
+                checked={selected.includes(id)} disabled={downloading} onChange={event => {
+                  const checked = event.target.checked
+                  setSelection(current => checked ? [...current, id] : current.filter(value => value !== id))
+                }} />}</td>}
+              <td>{name}</td><td>{candidate.score ?? '—'}</td>
+              <td>{candidate.screening_reason || candidate.error || resultLabels[candidate.stage] || '未评分'}</td>
+              <td>{report && <div className="flex flex-wrap gap-2">
+                {!import.meta.env.VITE_HOPEWISE_REMOTE_PREVIEW && <button type="button" className="work-button" onClick={() => onReview(candidate)}>
+                  信息补充
+                </button>}
+                <a className="work-button" href={getHistoryReportUrl(batch.id, id, 'html')} target="_blank" rel="noreferrer">查看 HTML</a>
+                <a className="work-button" href={getHistoryReportUrl(batch.id, id, 'docx')}>下载 Word</a>
+              </div>}</td>
+            </tr>
+          })}</tbody>
+        </table></div>
+      </div>)}
+  </>
+}
+
 export function HistoryDashboard() {
   const [data, setData] = useState<Awaited<ReturnType<typeof listHistory>> | null>(null)
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState<BatchStatus | ''>('')
   const [detail, setDetail] = useState<BatchDetail | null>(null)
   const [draft, setDraft] = useState<BatchSummary | null>(null)
+  const [review, setReview] = useState<WSResultMsg['result'] | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
 
@@ -71,8 +154,8 @@ export function HistoryDashboard() {
   }
   useEffect(() => {
     let live = true
-    void listHistory().then(value => { if (live) setData(value) }).catch(() => {
-      if (live) setMessage('历史记录暂不可用，请检查 PostgreSQL 连接。')
+    void listHistory().then(value => { if (live) setData(value) }).catch(error => {
+      if (live) setMessage(historyError(error))
     })
     return () => { live = false }
   }, [])
@@ -80,9 +163,10 @@ export function HistoryDashboard() {
     setBusy(true)
     setMessage('')
     try { await action() }
-    catch { setMessage('操作失败，请重试。') }
+    catch (error) { setMessage(historyError(error)) }
     finally { setBusy(false) }
   }
+
   const rows = (data?.batches || []).filter(b => (!status || b.status === status) &&
     [b.title, b.role, b.theme].some(value => value.toLowerCase().includes(search.trim().toLowerCase())))
 
@@ -145,20 +229,23 @@ export function HistoryDashboard() {
     </form>}
     {detail && <section className="work-card space-y-3" aria-label="批次详情">
       <div className="flex items-center justify-between gap-3"><h2 className="work-heading">{detail.title}</h2><button className="work-button" onClick={() => setDetail(null)}>关闭详情</button></div>
-      <p className="work-muted">{detail.note || `${detail.role} · ${detail.theme} · ${formatDuration(detail.elapsed)}`}</p>
+      <p className="work-muted">{detail.note || [detail.role, detail.theme, formatDuration(detail.elapsed)].filter(Boolean).join(' · ')}</p>
       <details><summary className="cursor-pointer font-medium text-blue-700">当时使用的配置</summary>
         <p className="work-muted whitespace-pre-wrap mt-2">{detail.configuration.job_description}</p>
-        <p className="work-muted mt-2">{detail.configuration.theme?.focus}</p>
+        {detail.configuration.theme?.focus && <p className="work-muted mt-2">{detail.configuration.theme.focus}</p>}
+        {detail.configuration.interview_focus && <p className="work-muted mt-2">岗位面试重点　{detail.configuration.interview_focus}</p>}
+        {detail.configuration.round_focus && <p className="work-muted mt-2">本轮重点　{detail.configuration.round_focus}</p>}
         <ul className="mt-2 text-sm">{detail.configuration.scoring_schema?.dimensions.map(d => <li key={d.name}>{d.label} · {d.max_points} 分</li>)}</ul>
       </details>
-      <div className="overflow-x-auto"><table className="work-table"><thead><tr><th>候选人</th><th>评分</th><th>结果</th><th>报告</th></tr></thead>
-        <tbody>{detail.candidates.map(c => <tr key={c.candidate_id}>
-          <td>{c.name || c.file_name}</td><td>{c.score ?? '—'}</td>
-          <td>{c.screening_reason || c.error || resultLabels[c.stage] || '未评分'}</td>
-          <td>{c.analysis?.report && <div className="flex gap-2"><a className="text-blue-700" href={getHistoryReportUrl(detail.id, c.candidate_id, 'html')} target="_blank" rel="noreferrer">查看 HTML</a>
-            <a className="text-blue-700" href={getHistoryReportUrl(detail.id, c.candidate_id, 'docx')}>下载 Word</a></div>}</td>
-        </tr>)}</tbody>
-      </table></div>
+      <HistoryReports key={detail.id} batch={detail} onReview={setReview} />
     </section>}
+    {detail && review?.analysis && <CandidateReviewDialog batchId={detail.id}
+      candidateId={review.candidate_id} name={review.name || review.file_name} analysis={review.analysis}
+      onClose={() => setReview(null)} onSaved={saved => {
+        setDetail(current => current?.id === detail.id ? {
+          ...current, candidate_reviews: { ...current.candidate_reviews, [review.candidate_id]: saved },
+        } : current)
+      }}
+    />}
   </section>
 }

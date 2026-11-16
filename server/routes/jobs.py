@@ -101,6 +101,8 @@ def save_job_profile(body: SaveJobProfileRequest):
             jd_text=body.jd_text,
             structured=body.structured,
             scoring_schema=body.scoring_schema,
+            summary=body.summary,
+            interview_focus=body.interview_focus.strip(),
         )
         return SaveJobProfileResponse(job=job)
     except SavedJobConflictError as e:
@@ -117,6 +119,9 @@ def save_job_profile(body: SaveJobProfileRequest):
 def store_job(body: SaveJobProfileRequest, *, create: bool, prior: SavedJobProfile | None = None) -> SavedJobProfile:
     now = datetime.now(timezone.utc).isoformat()
     payload = body.model_dump()
+    payload["interview_focus"] = body.interview_focus.strip()
+    if prior is not None:
+        payload["initial_rules"] = prior.initial_rules
     payload["name"] = body.name.strip()
     job = SavedJobProfile(**payload, created_at=prior.created_at if prior else now, updated_at=now)
     if not configuration.write("jobs", job.name.lower(), job.model_dump(), create=create):

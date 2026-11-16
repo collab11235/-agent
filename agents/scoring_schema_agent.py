@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from core.config import get_settings
 from core.logging_config import get_logger
+from core.model_settings import get_model_config
 from models.schemas import JobDescriptionStructured, ScoringSchema
 from agents.llm_client import build_chain, invoke_with_retry
 
@@ -16,14 +17,10 @@ logger = get_logger(__name__)
 settings = get_settings()
 
 _schema_cache = diskcache.Cache(settings.CACHE_DIR)
-_schema_chain = None
 
 
 def _get_schema_chain():
-    global _schema_chain
-    if _schema_chain is None:
-        _schema_chain = build_chain("scoring_schema", ScoringSchema)
-    return _schema_chain
+    return build_chain("scoring_schema", ScoringSchema)
 
 
 async def generate_scoring_schema(jd: JobDescriptionStructured, jd_hash: str) -> ScoringSchema:
@@ -31,7 +28,7 @@ async def generate_scoring_schema(jd: JobDescriptionStructured, jd_hash: str) ->
     Generate a scoring schema for the given JD.
     Returns from cache if the same JD was processed before.
     """
-    cache_key = f"schema:zh-CN:{jd_hash}"
+    cache_key = f"schema:zh-CN:{get_model_config().cache_key}:{jd_hash}"
     if cache_key in _schema_cache:
         logger.info("schema_cache_hit", jd_hash=jd_hash)
         return ScoringSchema(**_schema_cache[cache_key])

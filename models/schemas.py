@@ -24,13 +24,6 @@ class JobDescriptionStructured(BaseModel):
     weighting_signals: dict[str, float] = Field(default_factory=dict)
 
 
-class GraduationYearFilterConfig(BaseModel):
-    enabled: bool = False
-    accepted_years: list[int] = Field(default_factory=list)
-    unknown_year_behavior: Literal["manual_review"] = "manual_review"
-    degree_selection: Literal["highest_relevant_degree"] = "highest_relevant_degree"
-
-
 # ─── Resume Schema ─────────────────────────────────────────────────────────────
 
 class PersonalInfo(BaseModel):
@@ -113,11 +106,18 @@ class AnalysisTheme(BaseModel):
     dimensions: list[ScoringDimension] = Field(default_factory=list, max_length=8)
 
 
+class EvidenceLocation(BaseModel):
+    label: str
+    page: int | None = None
+    excerpt: str = ""
+
+
 class DimensionScore(BaseModel):
     name: str
     score: int
     reason: str
     evidence: str = ""
+    location: EvidenceLocation | None = None
 
 
 class ReportObservation(BaseModel):
@@ -125,20 +125,41 @@ class ReportObservation(BaseModel):
     finding: str
     evidence: str = ""
     limit: str = ""
+    location: EvidenceLocation | None = None
+
+
+class InterviewFollowUp(BaseModel):
+    when: str
+    question: str
 
 
 class InterviewQuestion(BaseModel):
     target: str
     question: str
-    follow_up: str
-    signals: str
+    follow_up: str = ""
+    signals: str = ""  # legacy reports
     evidence: str = ""
+    location: EvidenceLocation | None = None
+    requirement: str = ""
+    topic: Literal["jd", "project", "theme", "focus"] | None = None
+    gap: str = ""
+    candidate_preparation: str = ""
+    follow_ups: list[InterviewFollowUp] = Field(default_factory=list, max_length=3)
+
+
+class RequirementCheck(BaseModel):
+    requirement: str
+    status: Literal["supported", "partial", "missing", "conflict"]
+    evidence: str = ""
+    reason: str = ""
+    location: EvidenceLocation | None = None
 
 
 class AnalysisReport(BaseModel):
     summary: str
     observations: list[ReportObservation] = Field(default_factory=list, max_length=15)
-    questions: list[InterviewQuestion] = Field(default_factory=list, max_length=5)
+    questions: list[InterviewQuestion] = Field(default_factory=list, max_length=6)
+    candidate_questions: list[str] = Field(default_factory=list, max_length=4)
 
 
 class DimensionEvaluation(BaseModel):
@@ -146,14 +167,25 @@ class DimensionEvaluation(BaseModel):
     report: Optional[AnalysisReport] = None
 
 
+class ResumeAssessment(DimensionEvaluation):
+    resume: ResumeStructured
+    required_checks: list[RequirementCheck] = Field(default_factory=list)
+
+
 # ─── Evaluation Schema ─────────────────────────────────────────────────────────
 
 class EvaluationResult(BaseModel):
-    fit_score: int = Field(..., ge=0, le=100)
+    fit_score: int | None = Field(..., ge=0, le=100)
     explanation: list[str] = Field(..., max_length=3)
     dimensions: list[DimensionScore] = Field(default_factory=list)
     rubric: list[ScoringDimension] = Field(default_factory=list)
     report: Optional[AnalysisReport] = None
+    required_checks: list[RequirementCheck] = Field(default_factory=list)
+    common_questions: list[InterviewQuestion] = Field(default_factory=list)
+
+    @property
+    def needs_review(self) -> bool:
+        return any(check.status != "supported" for check in self.required_checks)
 
 
 # ─── Session / Pipeline State ──────────────────────────────────────────────────
@@ -208,6 +240,11 @@ class ParseJDResponse(BaseModel):
     summary: str = ""
 
 
+class LegacyJobRequirement(BaseModel):
+    requirement: str
+    statement: str
+
+
 class SavedJobProfile(BaseModel):
     name: str
     jd_text: str
@@ -216,6 +253,8 @@ class SavedJobProfile(BaseModel):
     created_at: str
     updated_at: str
     summary: str = ""
+    interview_focus: str = ""
+    initial_rules: list[LegacyJobRequirement] | None = None
 
 
 class SavedJobProfileSummary(BaseModel):
@@ -230,6 +269,7 @@ class SaveJobProfileRequest(BaseModel):
     structured: JobDescriptionStructured
     scoring_schema: ScoringSchema
     summary: str = Field(default="", max_length=2500)
+    interview_focus: str = Field(default="", max_length=500)
 
 
 class SaveJobProfileResponse(BaseModel):

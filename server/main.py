@@ -13,7 +13,8 @@ from fastapi.staticfiles import StaticFiles
 
 from core.config import get_settings
 from core.logging_config import get_logger, setup_logging
-from server.routes import history, jobs, resumes, themes, export as export_router
+from core.model_settings import ModelSettingsError, load_model_config
+from server.routes import history, jobs, resumes, settings as settings_router, themes, export as export_router
 from server.ws.manager import manager
 
 setup_logging()
@@ -52,6 +53,7 @@ app.include_router(themes.router)
 app.include_router(history.router)
 app.include_router(resumes.router)
 app.include_router(export_router.router)
+app.include_router(settings_router.router)
 
 
 # ── WebSocket ─────────────────────────────────────────────────────────────────
@@ -72,4 +74,8 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
 # ── Health check ──────────────────────────────────────────────────────────────
 @app.get("/health")
 async def health():
-    return {"status": "ok", "app": "简历分析 Agent", "model": settings.MODEL_NAME}
+    try:
+        model = load_model_config().model
+    except ModelSettingsError:
+        model = None
+    return {"status": "ok", "app": "简历分析 Agent", "model": model}

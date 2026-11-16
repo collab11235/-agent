@@ -44,7 +44,7 @@ async def request(method: str, path: str, **kwargs) -> dict | list:
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 404 and path.startswith("/api/resumes/results/"):
             raise ValueError("网页服务已找不到该任务。服务重启或结束任务后会清除结果。") from None
-        raise ValueError(f"网页服务请求失败（HTTP {exc.response.status_code}）。请确认岗位、主题和网页服务状态。") from None
+        raise ValueError(f"网页服务请求失败（HTTP {exc.response.status_code}）。请确认岗位和网页服务状态。") from None
     except httpx.RequestError:
         raise ValueError("本机简历分析服务暂不可用。请先启动网页测试版。") from None
 
@@ -52,17 +52,15 @@ async def request(method: str, path: str, **kwargs) -> dict | list:
 @server.tool(structured_output=True)
 def browser_upload() -> dict[str, Any]:
     """返回本机网页上传入口。用于用户手动提交 PDF 或 Word。"""
-    return {"url": origin() + "/", "instructions": "打开网页，选择岗位和主题，再上传 PDF 或 DOCX。"}
+    return {"url": origin() + "/", "instructions": "打开网页，选择岗位，再上传 PDF 或 DOCX。"}
 
 
 @server.tool(structured_output=True)
 async def list_configurations() -> dict[str, Any]:
-    """列出已有岗位和分析主题，供用户确认本轮评分标准。"""
+    """列出已有岗位，供用户确认本轮评分标准。"""
     jobs = await request("GET", "/api/jobs/saved")
-    themes = await request("GET", "/api/themes")
     return {
         "jobs": [{"name": row["name"], "role_title": row["role_title"]} for row in jobs["jobs"]],
-        "themes": [{"id": row["id"], "title": row["theme"]["title"]} for row in themes],
     }
 
 
@@ -77,9 +75,9 @@ def search_demo_candidates(keywords: Annotated[list[str], Field(min_length=1, ma
 
 @server.tool(structured_output=True)
 async def start_demo_analysis(job_name: Annotated[str, Field(min_length=1, max_length=150)],
-                              theme_id: Annotated[str, Field(min_length=1, max_length=80)],
-                              candidate_ids: Annotated[list[str], Field(min_length=1, max_length=10)]) -> dict[str, Any]:
-    """用户确定岗位、主题和候选人后，提交合成简历进行批量分析，立即返回任务编号。"""
+                              candidate_ids: Annotated[list[str], Field(min_length=1, max_length=10)],
+                              round_focus: str = "") -> dict[str, Any]:
+    """用户确定岗位和候选人后，提交合成简历进行批量分析，立即返回任务编号。"""
     records = [source.read(key) for key in dict.fromkeys(candidate_ids)]
     if any(row is None for row in records):
         raise ValueError("只接受合成人才库返回的候选人编号。")
@@ -91,7 +89,7 @@ async def start_demo_analysis(job_name: Annotated[str, Field(min_length=1, max_l
         stream = BytesIO()
         document.save(stream)
         files.append(("files", (f"{row.candidate_id}.docx", stream.getvalue())))
-    return await submit(job_name, theme_id, files, {f"{row.candidate_id}.docx": row.name for row in records})
+    return await submit(job_name, files, {f"{row.candidate_id}.docx": row.name for row in records}, round_focus)
 
 
 def inbox_directory() -> Path:
@@ -143,25 +141,21 @@ def list_resumes() -> dict[str, Any]:
 
 @server.tool(structured_output=True)
 async def start_file_analysis(job_name: Annotated[str, Field(min_length=1, max_length=150)],
-                              theme_id: Annotated[str, Field(min_length=1, max_length=80)],
-                              file_name: Annotated[str, Field(min_length=1, max_length=255)]) -> dict[str, Any]:
+                              file_name: Annotated[str, Field(min_length=1, max_length=255)],
+                              round_focus: str = "") -> dict[str, Any]:
     """仅在用户明确要求分析此文件后调用。文件须由用户放入专用简历目录。仅传文件名。提交到本机分析服务，服务会把简历文本交给配置的模型。"""
     data = read_inbox_file(file_name)
-    result = await submit(job_name, theme_id, [("files", (file_name, data))], {})
+    result = await submit(job_name, [("files", (file_name, data))], {}, round_focus)
     remember_inbox(origin(), file_name, hashlib.sha256(data).hexdigest(), result["session_id"])
     return result
 
 
-async def submit(job_name: str, theme_id: str, files: list, names: dict[str, str]) -> dict[str, Any]:
+async def submit(job_name: str, files: list, names: dict[str, str], round_focus: str) -> dict[str, Any]:
     job = (await request("GET", f"/api/jobs/saved/{quote(job_name, safe='')}"))["job"]
-    themes = await request("GET", "/api/themes")
-    theme = next((row["theme"] for row in themes if row["id"] == theme_id), None)
-    if theme is None:
-        raise ValueError("找不到所选主题。")
     result = await request("POST", "/api/resumes/process", data={
         "jd_text": job["jd_text"], "saved_job_name": job["name"],
         "scoring_schema_json": json.dumps(job["scoring_schema"], ensure_ascii=False),
-        "analysis_theme_json": json.dumps(theme, ensure_ascii=False),
+        "round_focus": round_focus,
     }, files=files)
     session = str(UUID(result["session_id"]))
     remember(origin(), session, names)
@@ -185,23 +179,27 @@ async def query_analysis(session_id: str, *, as_report: bool) -> dict[str, Any]:
     result = await request("GET", f"/api/resumes/results/{session_id}")
     progress = result.get("progress", [])
     ranked = []
+    reviews = []
     for row in result["results"]:
-        if row["stage"] == "done":
-            candidate_id = str(UUID(row["candidate_id"]))
-            ranked.append({"file_name": row["file_name"], "score": row["score"],
-                           "name": names.get(row["file_name"]) or row.get("name") or row["file_name"],
-                           "report": f"{origin()}/api/resumes/report/{session_id}/{candidate_id}.html",
-                           "download": f"{origin()}/api/resumes/report/{session_id}/{candidate_id}.docx"})
-            if as_report:
-                ranked[-1]["analysis"] = row.get("analysis")
-    completed = sum(row["stage"] == "done" for row in progress) if progress else result["completed"]
+        if not (row.get("analysis") or {}).get("report"):
+            continue
+        candidate_id = str(UUID(row["candidate_id"]))
+        record = {"file_name": row["file_name"], "score": row["score"],
+                  "name": names.get(row["file_name"]) or row.get("name") or row["file_name"],
+                  "report": f"{origin()}/api/resumes/report/{session_id}/{candidate_id}.html",
+                  "download": f"{origin()}/api/resumes/report/{session_id}/{candidate_id}.docx"}
+        if as_report:
+            record["analysis"] = row["analysis"]
+        (ranked if row["score"] is not None else reviews).append(record)
+    completed = sum(row["stage"] in {"done", "review"} for row in progress) if progress else result["completed"]
     failed = sum(row["stage"] == "error" for row in progress) if progress else result["failed"]
     ranked.sort(key=lambda row: -row["score"])
     output = {"status": result["status"], "total": result["total"], "completed": completed,
               "failed": failed, "progress": progress}
     if as_report:
-        output["markdown"] = report_text({**result, **output}, ranked)
+        output["markdown"] = report_text({**result, **output}, ranked + reviews)
     output["ranked"] = [{k: v for k, v in row.items() if k != "analysis"} for row in ranked]
+    output["reviews"] = [{k: v for k, v in row.items() if k != "analysis"} for row in reviews]
     return output
 
 
@@ -234,9 +232,9 @@ async def wait_resume_result(session_id: str) -> CallToolResult:
 
 
 @server.tool()
-async def analyze_resume(file_name: str, job_name: str, theme_id: str = "general") -> CallToolResult:
-    """用户说「帮我分析这份简历」时使用。已知岗位就沿用；只有一个已保存岗位时可直接用它；否则只问岗位。用附件文件名或刚才列表选中的文件名；文件须在收件箱，可让用户放入或给网页上传入口。只提交一次。若结果仍是 processing，在同一轮用 structuredContent 的 session_id 调用 wait_resume_result 继续等，最多五次。完成后显示网页报告及 Word 下载。别让用户输入工具名、主题 ID 或任务编号。"""
-    job = await start_file_analysis(job_name, theme_id, file_name)
+async def analyze_resume(file_name: str, job_name: str, round_focus: str = "") -> CallToolResult:
+    """用户说「帮我分析这份简历」时使用。已知岗位就沿用；只有一个已保存岗位时可直接用它；否则只问岗位。用附件文件名或刚才列表选中的文件名；文件须在收件箱，可让用户放入或给网页上传入口。只提交一次。若结果仍是 processing，在同一轮用 structuredContent 的 session_id 调用 wait_resume_result 继续等，最多五次。完成后显示网页报告及 Word 下载。别让用户输入工具名、或任务编号。"""
+    job = await start_file_analysis(job_name, file_name, round_focus)
     return await wait_for_report(job["session_id"])
 
 

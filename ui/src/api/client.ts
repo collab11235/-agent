@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { AnalysisTheme, BatchCounts, BatchDetail, BatchSummary, JDStructured, SavedJobProfile, SavedJobSummary, ScoringSchema, Stage, WSResultMsg } from '../types'
+import type { BatchCounts, BatchDetail, BatchSummary, CandidateReview, InterviewExchange, InterviewRecord, JDStructured, ReportFormat, SavedJobProfile, SavedJobSummary, ScoringSchema, ScreeningRule, Stage, TranscriptPreview, WSResultMsg } from '../types'
 
 const BASE = import.meta.env.VITE_API_URL || ''
 
@@ -30,6 +30,8 @@ export async function saveJobProfile(payload: {
   structured: JDStructured
   scoring_schema: ScoringSchema
   summary?: string
+  interview_focus?: string
+  initial_rules?: ScreeningRule[] | null
 }, existingName?: string) {
   const res = existingName ? await api.put(`/api/jobs/saved/${encodeURIComponent(existingName)}`, payload) :
     await api.post('/api/jobs/saved', payload)
@@ -44,18 +46,16 @@ export async function processResumes(
   jdText: string,
   files: File[],
   scoringSchema?: unknown,
-  graduationFilter?: unknown,
-  theme?: AnalysisTheme,
   savedJobName?: string,
-  initialRules?: { requirement: string; statement: string }[],
+  interviewFocus?: string,
+  roundFocus?: string,
 ) {
   const form = new FormData()
   form.append('jd_text', jdText)
   if (scoringSchema) form.append('scoring_schema_json', JSON.stringify(scoringSchema))
-  if (graduationFilter) form.append('graduation_filter_json', JSON.stringify(graduationFilter))
-  if (theme) form.append('analysis_theme_json', JSON.stringify(theme))
+  if (interviewFocus !== undefined) form.append('interview_focus', interviewFocus)
+  if (roundFocus) form.append('round_focus', roundFocus)
   if (savedJobName) form.append('saved_job_name', savedJobName)
-  if (initialRules?.length) form.append('initial_rules_json', JSON.stringify(initialRules))
   files.forEach(f => form.append('files', f))
   const res = await api.post('/api/resumes/process', form, {
     headers: { 'Content-Type': 'multipart/form-data' },
@@ -70,7 +70,7 @@ export async function getResumeResults(sessionId: string) {
   }[] }
 }
 
-export function getAnalysisReportUrl(sessionId: string, candidateId: string, format: 'html' | 'docx') {
+export function getAnalysisReportUrl(sessionId: string, candidateId: string, format: ReportFormat) {
   return `${BASE}/api/resumes/report/${sessionId}/${candidateId}.${format}`
 }
 
@@ -100,6 +100,23 @@ export async function getHistoryBatch(id: string) {
   return (await api.get(`/api/history/${id}`)).data as BatchDetail
 }
 
+export async function saveCandidateReview(batchId: string, candidateId: string, review: CandidateReview) {
+  return (await api.put(`/api/history/${batchId}/candidates/${candidateId}/review`, review)).data as CandidateReview
+}
+
+export async function previewInterviewTranscript(batchId: string, candidateId: string, text: string, useModel: boolean) {
+  return (await api.post<TranscriptPreview>(`/api/history/${batchId}/candidates/${candidateId}/interview/import`,
+    { text, use_model: useModel })).data
+}
+
+export async function generateInterview(batchId: string, candidateId: string, revision: number, exchanges: InterviewExchange[]) {
+  return (await api.post<InterviewRecord>(`/api/history/${batchId}/candidates/${candidateId}/interview`, { revision, exchanges })).data
+}
+
+export async function confirmInterview(batchId: string, candidateId: string, revision: number, dimensions: string[]) {
+  return (await api.post<InterviewRecord>(`/api/history/${batchId}/candidates/${candidateId}/interview/confirm`, { revision, dimensions })).data
+}
+
 export async function updateHistoryBatch(id: string, values: Pick<BatchSummary, 'title' | 'status' | 'note'>) {
   await api.patch(`/api/history/${id}`, values)
 }
@@ -110,4 +127,16 @@ export async function deleteHistoryBatch(id: string) {
 
 export function getHistoryReportUrl(id: string, candidateId: string, format: 'html' | 'docx') {
   return `${BASE}/api/history/${id}/report/${candidateId}.${format}`
+}
+
+export async function downloadHistoryReports(id: string, candidateIds: string[], formats: ('html' | 'docx')[]) {
+  const { data } = await api.post<Blob>(`/api/history/${id}/reports`, {
+    candidate_ids: candidateIds, formats,
+  }, { responseType: 'blob' })
+  const url = URL.createObjectURL(data)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `resume-reports-${id}.zip`
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Loader2, CheckCircle, XCircle, AlertTriangle, FileText } from 'lucide-react'
-import { createWebSocket, getResumeResults } from '../api/client'
+import { createWebSocket, getAnalysisReportUrl, getResumeResults } from '../api/client'
 import { formatDuration } from './HistoryDashboard'
 import type { CandidateProgress, Stage, WSMessage, WSResultMsg } from '../types'
 
@@ -17,7 +17,7 @@ const STAGE_LABEL: Record<Stage, string> = {
   initial_screen: '核对岗位硬条件',
   extracting: '提取简历信息',
   screening:  '检查毕业年份',
-  evaluating: '计算岗位匹配分数',
+  evaluating: '核对岗位证据与生成问题',
   done:       '已完成',
   error:      '处理失败',
   skipped:    '已跳过',
@@ -105,6 +105,7 @@ export const ProgressDashboard: React.FC<Props> = ({ sessionId, totalFiles, star
           const progress = batch.progress
           setCandidates(prev => {
             const next = new Map(prev)
+            for (const result of batch.results) next.set(result.candidate_id, mapResult(result))
             for (const row of progress) {
               const existing = next.get(row.candidate_id)
               if (existing && (FINAL_STAGES.includes(existing.stage) ||
@@ -290,6 +291,10 @@ export const ProgressDashboard: React.FC<Props> = ({ sessionId, totalFiles, star
                   {c.error || c.screeningReason}
                 </p>
               )}
+
+              {c.analysis?.report && <a className="work-button mt-2"
+                href={getAnalysisReportUrl(sessionId, c.candidateId, 'html')}
+                target="_blank" rel="noreferrer">打开候选人报告</a>}
 
               {/* Explanation preview */}
               {c.stage === 'done' && c.explanation && c.explanation.length > 0 && (

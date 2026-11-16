@@ -2,11 +2,13 @@ import React, { useMemo, useState } from 'react'
 import { Search, ChevronDown, ChevronUp, AlertTriangle, CheckCircle, XCircle, Eye } from 'lucide-react'
 import type { CandidateProgress } from '../types'
 import { getAnalysisReportUrl, getResumePreviewUrl } from '../api/client'
+import { CandidateBrief } from './CandidateBrief'
+import { CandidateReviewDialog } from './CandidateReviewDialog'
 
 interface Props {
   candidates: CandidateProgress[]
   sessionId: string
-  theme: string
+  historySaved: boolean
 }
 
 type SortKey = 'score' | 'name'
@@ -56,17 +58,19 @@ function StatusBadge({ stage }: { stage: string }) {
   )
 }
 
-export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, theme }) => {
+export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, historySaved }) => {
   const [search, setSearch] = useState('')
   const [sortKey, setSortKey] = useState<SortKey>('score')
   const [sortDir, setSortDir] = useState<SortDir>('desc')
   const [expandedId, setExpandedId] = useState<string | null>(null)
-  const [stageFilter, setStageFilter] = useState<'all' | 'done' | 'error'>('all')
+  const [stageFilter, setStageFilter] = useState<'all' | 'done' | 'review' | 'issues'>('all')
   const [previewingId, setPreviewingId] = useState<string | null>(null)
+  const [reviewingId, setReviewingId] = useState<string | null>(null)
 
   const sorted = useMemo(() => {
     let list = [...candidates]
-    if (stageFilter !== 'all') list = list.filter(c => c.stage === stageFilter)
+    if (stageFilter === 'issues') list = list.filter(c => c.stage !== 'done' && c.stage !== 'review')
+    else if (stageFilter !== 'all') list = list.filter(c => c.stage === stageFilter)
     if (search.trim()) {
       const q = search.toLowerCase()
       list = list.filter(c =>
@@ -97,19 +101,21 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, theme }) 
     sortKey !== k ? null :
     sortDir === 'desc' ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />
 
-  const warnings = candidates.filter(c => c.stage !== 'done')
+  const warnings = candidates.filter(c => c.stage !== 'done' && c.stage !== 'review')
+  const reviewCount = candidates.filter(c => c.stage === 'review').length
   const previewCandidate = candidates.find(c => c.candidateId === previewingId) || null
+  const reviewingCandidate = candidates.find(c => c.candidateId === reviewingId)
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-8">
       {/* Header */}
       <div className="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">候选人排名</h1>
+          <h1 className="text-2xl font-bold text-gray-900">候选人分析</h1>
           <p className="text-gray-500 text-sm mt-1">
             {candidates.filter(c => c.stage === 'done').length} 位已评分
+            {reviewCount > 0 && ` · ${reviewCount} 位待核实`}
             {warnings.length > 0 && ` · ${warnings.length} 份需关注`}
-            {' · '}{theme}
           </p>
         </div>
       </div>
@@ -146,7 +152,7 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, theme }) 
           />
         </div>
         <div className="flex gap-2">
-          {(['all', 'done', 'error'] as const).map(f => (
+          {(['all', 'done', 'review', 'issues'] as const).map(f => (
             <button
               key={f}
               onClick={() => setStageFilter(f)}
@@ -158,6 +164,7 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, theme }) 
             >
               {f === 'all' ? `全部（${candidates.length}）` :
                f === 'done' ? `已评分（${candidates.filter(c => c.stage === 'done').length}）` :
+               f === 'review' ? `待核实（${reviewCount}）` :
                `需关注（${warnings.length}）`}
             </button>
           ))}
@@ -195,9 +202,16 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, theme }) 
                     className={`hover:bg-gray-50 cursor-pointer transition-colors ${expandedId === c.candidateId ? 'bg-brand-50/40' : ''}`}
                     onClick={() => setExpandedId(expandedId === c.candidateId ? null : c.candidateId)}
                   >
-                    <td className="px-4 py-3 text-gray-400 font-mono text-xs">{idx + 1}</td>
+                    <td className="px-4 py-3 text-gray-400 font-mono text-xs">{c.score == null ? '—' : idx + 1}</td>
                     <td className="px-4 py-3">
-                      <div className="font-medium text-gray-900">{c.name || '—'}</div>
+                      <button
+                        type="button" aria-expanded={expandedId === c.candidateId}
+                        className="font-medium text-blue-800 hover:underline"
+                        onClick={event => {
+                          event.stopPropagation()
+                          setExpandedId(expandedId === c.candidateId ? null : c.candidateId)
+                        }}
+                      >{c.name || c.fileName}</button>
                       <div className="text-gray-400 text-xs truncate max-w-[200px]">{c.fileName}</div>
                       {c.parseMethod === 'ocr' && (
                         <span className="text-xs px-1.5 py-0.5 rounded bg-amber-100 text-amber-700">文字识别</span>
@@ -242,18 +256,8 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, theme }) 
                             <p className="text-gray-600">电话： {c.phone || '—'}</p>
                             <p className="text-gray-500 text-xs mt-1">文件： {c.fileName}</p>
                             {c.parseMethod && <p className="text-gray-500 text-xs">解析方式：{c.parseMethod === 'ocr' ? '文字识别' : '文本提取'}</p>}
-                            {c.graduationYearInfo.selected_degree && (
-                              <p className="text-gray-500 text-xs">
-                                选用学位： {c.graduationYearInfo.selected_degree}
-                              </p>
-                            )}
-                            {c.graduationYearInfo.source !== 'not_applicable' && (
-                              <p className="text-gray-500 text-xs">
-                                毕业年份： {c.graduationYearInfo.graduation_year ?? '未知'} （{({ explicit: '简历明确注明', inferred: '根据简历推断', unknown: '未知', not_applicable: '不适用' })[c.graduationYearInfo.source]}）
-                              </p>
-                            )}
                           </div>
-                          {c.explanation && c.explanation.length > 0 && (
+                          {!c.analysis?.report && c.explanation && c.explanation.length > 0 && (
                             <div>
                               <p className="font-semibold text-gray-700 mb-1">评分理由</p>
                               <ul className="space-y-1.5">
@@ -268,14 +272,14 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, theme }) 
                           )}
                           {c.analysis?.report && (
                             <div className="sm:col-span-2 rounded-lg bg-white border border-gray-200 p-4">
-                              <p className="font-semibold text-gray-900 mb-1">综合画像</p>
-                              <p className="text-gray-700">{c.analysis.report.summary}</p>
-                              <p className="mt-3 text-xs text-gray-600">打开网页报告查看分项证据和面试追问，也可以从浏览器打印为 PDF。</p>
-                              <div className="mt-2 flex flex-wrap gap-4">
-                                <a className="font-medium text-brand-700 underline"
+                              <CandidateBrief analysis={c.analysis} previewUrl={c.previewAvailable ? getResumePreviewUrl(sessionId, c.candidateId) : undefined} />
+                              <div className="mt-4 flex flex-wrap gap-2">
+                                {historySaved && <button type="button" className="work-button work-primary"
+                                  onClick={() => setReviewingId(c.candidateId)}>信息补充</button>}
+                                <a className="work-button"
                                   href={getAnalysisReportUrl(sessionId, c.candidateId, 'html')}
                                   target="_blank" rel="noreferrer">打开 HTML 报告</a>
-                                <a className="font-medium text-brand-700 underline"
+                                <a className="work-button"
                                   href={getAnalysisReportUrl(sessionId, c.candidateId, 'docx')}>下载 Word</a>
                               </div>
                             </div>
@@ -290,10 +294,6 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, theme }) 
                             <div className="sm:col-span-2">
                               <p className="font-semibold text-amber-700 mb-1">筛选详情</p>
                               <p className="text-amber-700 text-xs">{c.screeningReason}</p>
-                              {c.initialScreen && <>
-                                <blockquote className="mt-2 border-l-2 border-amber-400 pl-3">简历原文：{c.initialScreen.evidence}</blockquote>
-                                <p className="mt-2 text-gray-600">如需复核，关闭分层初筛后重新上传此简历进行完整评估。</p>
-                              </>}
                             </div>
                           )}
                           {c.previewAvailable && (
@@ -330,6 +330,11 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, theme }) 
         </div>
       </div>
 
+      {reviewingCandidate?.analysis && <CandidateReviewDialog batchId={sessionId}
+        candidateId={reviewingCandidate.candidateId} name={reviewingCandidate.name || reviewingCandidate.fileName}
+        analysis={reviewingCandidate.analysis} onClose={() => setReviewingId(null)}
+        previewUrl={reviewingCandidate.previewAvailable ? getResumePreviewUrl(sessionId, reviewingCandidate.candidateId) : undefined}
+      />}
       {previewingId && (
         <div className="fixed inset-0 z-50 bg-black/50 px-4 py-6 sm:p-8" onClick={() => {
           setPreviewingId(null)

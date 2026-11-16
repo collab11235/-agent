@@ -24,13 +24,6 @@ export interface GraduationYearInfo {
   source: 'explicit' | 'inferred' | 'unknown' | 'not_applicable'
 }
 
-export interface GraduationYearFilterConfig {
-  enabled: boolean
-  accepted_years: number[]
-  unknown_year_behavior: 'manual_review'
-  degree_selection: 'highest_relevant_degree'
-}
-
 export interface CandidateProgress {
   candidateId: string
   fileName: string
@@ -60,14 +53,79 @@ export interface AnalysisTheme {
 }
 
 export interface Evaluation {
-  fit_score: number
-  dimensions: { name: string; score: number; reason: string; evidence: string }[]
+  fit_score: number | null
+  dimensions: ({ name: string; score: number; reason: string } & Citation)[]
   rubric: ScoringDimension[]
+  required_checks?: RequirementCheck[]
+  common_questions?: InterviewQuestion[]
   report?: {
     summary: string
-    observations: { label: string; finding: string; evidence: string; limit: string }[]
-    questions: { target: string; question: string; follow_up: string; signals: string; evidence: string }[]
+    observations: ({ label: string; finding: string; limit: string } & Citation)[]
+    questions: InterviewQuestion[]
+    candidate_questions?: string[]
   }
+}
+
+export interface Citation {
+  evidence: string
+  location?: { label: string; page?: number | null; excerpt?: string } | null
+}
+
+export interface RequirementCheck extends Citation {
+  requirement: string
+  status: 'supported' | 'partial' | 'missing' | 'conflict'
+  reason: string
+}
+
+export interface InterviewQuestion extends Citation {
+  requirement?: string
+  target: string
+  question: string
+  follow_up?: string
+  topic?: 'jd' | 'project' | 'theme' | 'focus' | null
+  gap?: string
+  candidate_preparation?: string
+  follow_ups?: { when: string; question: string }[]
+}
+
+export interface CandidateReview {
+  revision: number
+  note: string
+  questions: Record<string, { status: 'pending' | 'verified'; note: string }>
+}
+
+export interface InterviewExchange {
+  kind: 'interviewer' | 'candidate'
+  question: string
+  answer: string
+  reference: string
+  matched_question?: string | null
+}
+
+export interface TranscriptPreview {
+  exchanges: (InterviewExchange & { source: string; source_text?: string })[]
+  unresolved: string[]
+  method: 'rules' | 'model'
+  warning?: string | null
+}
+
+export interface InterviewDraft {
+  exchanges: InterviewExchange[]
+  original_score: number | null
+  dimensions: {
+    name: string
+    label: string
+    max_points: number
+    original_score: number | null
+    suggestion: { score: number; reason: string; exchange_index: number; quote: string } | null
+  }[]
+  follow_ups: string[]
+}
+
+export interface InterviewRecord {
+  revision: number
+  draft: InterviewDraft | null
+  confirmed: (InterviewDraft & { accepted_dimensions: string[]; score: number | null; confirmed_at: string }) | null
 }
 
 export interface WSProgressMsg {
@@ -154,7 +212,12 @@ export interface SavedJobProfile {
   created_at: string
   updated_at: string
   summary?: string
+  interview_focus?: string
+  initial_rules?: ScreeningRule[] | null
 }
+
+export interface ScreeningRule { requirement: string; statement: string }
+export type ReportFormat = 'html' | 'docx'
 
 export type AppStep = 'jd' | 'upload' | 'processing' | 'results'
 
@@ -174,10 +237,14 @@ export interface BatchSummary {
 }
 export interface BatchDetail extends BatchSummary {
   candidates: WSResultMsg['result'][]
+  candidate_reviews?: Record<string, CandidateReview>
+  interview_reviews?: Record<string, InterviewRecord>
   configuration: {
     job_name?: string
     job_description?: string
     theme?: AnalysisTheme
+    interview_focus?: string
+    round_focus?: string
     scoring_schema?: ScoringSchema
   }
 }

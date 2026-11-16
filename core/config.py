@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -9,6 +10,7 @@ class Settings(BaseSettings):
     XAI_API_KEY: str = "changeme"
     XAI_BASE_URL: str = "https://api.x.ai/v1"
     MODEL_NAME: str = "grok-4-1"
+    MODEL_SETTINGS_ENCRYPTION_KEY: SecretStr = SecretStr("")
 
     # Pipeline concurrency
     MAX_CONCURRENCY: int = 5

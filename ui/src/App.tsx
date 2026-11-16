@@ -1,46 +1,33 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Header, WorkSteps } from './components/Header'
 import { JobDescriptionForm } from './components/JobDescriptionForm'
 import { ResumeUpload } from './components/ResumeUpload'
 import { ProgressDashboard } from './components/ProgressDashboard'
 import { ResultsTable } from './components/ResultsTable'
 import { ExportButton } from './components/ExportButton'
-import { THEME_NAMES } from './components/ThemeSettings'
-import { ThemeLibrary, type ThemeItem } from './components/ThemeLibrary'
+import { Settings } from './components/Settings'
 import { HistoryDashboard } from './components/HistoryDashboard'
-import { api, closeResumeSession, getSavedJob, listSavedJobs } from './api/client'
+import { closeResumeSession, getSavedJob, listSavedJobs } from './api/client'
 import type {
   AppStep,
-  AnalysisTheme,
   CandidateProgress,
-  GraduationYearFilterConfig,
   JDStructured,
   ScoringSchema,
   SavedJobSummary,
 } from './types'
 
-const DEFAULT_GRADUATION_FILTER: GraduationYearFilterConfig = {
-  enabled: false,
-  accepted_years: [],
-  unknown_year_behavior: 'manual_review',
-  degree_selection: 'highest_relevant_degree',
-}
-
 export default function App() {
   const [step, setStep] = useState<AppStep>('jd')
-  const [tab, setTab] = useState<'resume' | 'job' | 'theme' | 'history'>('resume')
-  const [themes, setThemes] = useState<ThemeItem[]>([])
-  const [themeId, setThemeId] = useState('general')
+  const [tab, setTab] = useState<'resume' | 'job' | 'history' | 'settings'>('resume')
   const [saved, setSaved] = useState<SavedJobSummary[]>([])
+  const [jobFocus, setJobFocus] = useState('')
   const [savedJobName, setSavedJobName] = useState('')
   const [loadError, setLoadError] = useState('')
   const [loadingJob, setLoadingJob] = useState(false)
-  const [theme, setTheme] = useState<AnalysisTheme>({ preset: 'general', title: '', focus: '' })
   const [skipped, setSkipped] = useState<string[]>([])
   const [jdText, setJdText] = useState('')
   const [jdStructured, setJdStructured] = useState<JDStructured | null>(null)
   const [scoringSchema, setScoringSchema] = useState<ScoringSchema | null>(null)
-  const [graduationFilter, setGraduationFilter] = useState<GraduationYearFilterConfig>(DEFAULT_GRADUATION_FILTER)
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [totalFiles, setTotalFiles] = useState(0)
   const [candidates, setCandidates] = useState<CandidateProgress[]>([])
@@ -48,36 +35,23 @@ export default function App() {
   const [startedAt, setStartedAt] = useState(0)
   const [historySaved, setHistorySaved] = useState(false)
 
-  const refreshThemes = useCallback(async () => {
-    const items: ThemeItem[] = (await api.get('/api/themes')).data
-    setThemes(items)
-  }, [])
-  useEffect(() => { void refreshThemes().catch(() => undefined) }, [refreshThemes])
-  useEffect(() => {
-    const item = themes.find(row => row.id === themeId) || themes.find(row => row.id === 'general') || themes[0]
-    if (item) {
-      setThemeId(item.id)
-      setTheme(item.theme)
-    }
-  }, [themes, themeId])
   useEffect(() => {
     if (tab === 'resume') void listSavedJobs().then(setSaved).catch(() => setLoadError('岗位列表暂不可用。'))
   }, [tab])
 
-  const handleJDParsed = (text: string, structured: JDStructured, schema: ScoringSchema, name = '') => {
+  const handleJDParsed = (text: string, structured: JDStructured, schema: ScoringSchema, name = '', focus = '') => {
     setJdText(text)
     setJdStructured(structured)
     setScoringSchema(schema)
     setSavedJobName(name)
+    setJobFocus(focus)
     // Do NOT auto-advance — user reviews schema and clicks "Proceed"
   }
 
   const handleProceedToUpload = (
     editedSchema: ScoringSchema,
-    nextGraduationFilter: GraduationYearFilterConfig,
   ) => {
     setScoringSchema(editedSchema)
-    setGraduationFilter(nextGraduationFilter)
     setTab('resume')
     setStep('upload')
   }
@@ -103,10 +77,10 @@ export default function App() {
     setJdText('')
     setJdStructured(null)
     setScoringSchema(null)
-    setGraduationFilter(DEFAULT_GRADUATION_FILTER)
     setSessionId(null)
     setTotalFiles(0)
     setSavedJobName('')
+    setJobFocus('')
   }
 
   const handleNewSearch = async () => {
@@ -132,7 +106,7 @@ export default function App() {
       <Header />
       <nav aria-label="工作台" className="border-b bg-white">
         <div className="max-w-6xl mx-auto flex flex-wrap gap-4 sm:gap-7 px-4 sm:px-6">
-          {([['resume', '分析工作台'], ['theme', '分析主题'], ['job', '岗位解析'], ['history', '历史看板']] as const).map(([key, label]) =>
+          {([['resume', '分析工作台'], ['job', '岗位解析'], ['history', '历史看板'], ['settings', '设置']] as const).map(([key, label]) =>
             <button key={key} type="button" aria-current={tab === key ? 'page' : undefined}
               disabled={step === 'processing'} onClick={() => setTab(key)}
               className={`border-b-[3px] py-3 text-sm font-semibold whitespace-nowrap disabled:opacity-50 ${tab === key ? 'border-blue-700 text-blue-800' : 'border-transparent text-slate-600 hover:text-blue-800'}`}>{label}</button>)}
@@ -140,28 +114,25 @@ export default function App() {
       </nav>
 
       <main className="flex-1">
+        {import.meta.env.VITE_HOPEWISE_REMOTE_PREVIEW && <div className="mx-auto max-w-6xl px-4 sm:px-6 pt-4">
+          <p role="status" className="rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-900">本地预览 · 岗位、主题等配置从服务器只读加载。正式数据写入已停用。</p>
+        </div>}
+        {import.meta.env.VITE_HOPEWISE_SANDBOX && <div className="mx-auto max-w-6xl px-4 sm:px-6 pt-4">
+          <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">可写测试版 · 岗位、主题和分析历史保存在服务器测试库。</p>
+        </div>}
         {tab === 'resume' && <section className="work-page pb-4">
           <h1 className="work-title">分析工作台</h1>
-          <p className="work-muted mt-1">选择岗位和主题，上传简历并查看分析结果。</p>
+          <p className="work-muted mt-1">选择岗位，上传简历并查看分析结果。</p>
           <WorkSteps current={activeStep} />
         </section>}
         {tab === 'history' && <HistoryDashboard />}
+        {tab === 'settings' && <Settings />}
         <div hidden={tab !== 'job'}>
           <JobDescriptionForm
             onParsed={handleJDParsed}
-            onInvalidate={() => {
-              setJdStructured(null)
-              setScoringSchema(null)
-              setSavedJobName('')
-            }}
             onProceed={handleProceedToUpload}
           />
         </div>
-        {tab === 'theme' && <ThemeLibrary items={themes} refresh={refreshThemes} onSelect={item => {
-          setThemeId(item.id)
-          setTheme(item.theme)
-          setTab('resume')
-        }} />}
         {tab === 'resume' && (step === 'jd' || step === 'upload') && (
           <section className="work-page py-0">
             <div className="work-card space-y-3">
@@ -182,27 +153,13 @@ export default function App() {
                     setLoadingJob(true)
                     try {
                       const job = await getSavedJob(name)
-                      handleJDParsed(job.jd_text, job.structured, job.scoring_schema, job.name)
-                      setGraduationFilter(DEFAULT_GRADUATION_FILTER)
+                      handleJDParsed(job.jd_text, job.structured, job.scoring_schema, job.name, job.interview_focus)
                       setStep('upload')
                     } catch { setLoadError('加载岗位失败，请重试。') }
                     finally { setLoadingJob(false) }
                   }}>
                   <option value="">选择已保存岗位</option>
                   {saved.map(job => <option key={job.name} value={job.name}>{job.name}</option>)}
-                </select>
-              </label>
-              <label className="block font-semibold">本次分析主题
-                <select className="mt-1 block w-full rounded-lg border p-2 text-sm"
-                  value={themeId} onChange={e => {
-                    const item = themes.find(row => row.id === e.target.value)
-                    if (item) {
-                      setThemeId(item.id)
-                      setTheme(item.theme)
-                    }
-                  }}>
-                  {!themes.length && <option value="general">通用简历分析</option>}
-                  {themes.map(item => <option key={item.id} value={item.id}>{item.theme.title}</option>)}
                 </select>
               </label>
               </div>
@@ -215,11 +172,10 @@ export default function App() {
 
         {tab === 'resume' && step === 'upload' && jdStructured && scoringSchema && (
           <ResumeUpload
+            key={savedJobName || jdText}
             jdText={jdText}
-            jdStructured={jdStructured}
             scoringSchema={scoringSchema}
-            graduationFilter={graduationFilter}
-            theme={theme}
+            interviewFocus={jobFocus}
             savedJobName={savedJobName}
             onBack={() => setTab('job')}
             onProcessingStarted={handleProcessingStarted}
@@ -246,7 +202,6 @@ export default function App() {
                   </span>{' '}
                   位候选人已完成评分 ·{' '}
                   <span className="font-medium text-brand-600">{jdStructured?.role_title}</span>
-                  {' · '}{theme.title || THEME_NAMES[theme.preset]}
                 </div>
                 <div className="flex flex-wrap gap-3">
                   {historySaved && <button className="work-button" onClick={() => setTab('history')}>在看板查看</button>}
@@ -260,7 +215,7 @@ export default function App() {
                   {sessionId && (
                     <ExportButton
                       sessionId={sessionId}
-                      count={candidates.filter(c => c.stage === 'done').length}
+                      count={candidates.length}
                     />
                   )}
                 </div>
@@ -269,7 +224,7 @@ export default function App() {
             {!historySaved && <p role="status" className="work-page py-2 text-amber-900 text-sm">这批报告暂未写入历史。开始新一轮前，可先下载需要的报告。</p>}
 
             {skipped.length > 0 && <p className="max-w-7xl mx-auto p-4 text-sm text-amber-800">上传时跳过 {skipped.length} 份：{skipped.join('、')}</p>}
-            <ResultsTable candidates={candidates} sessionId={sessionId || ''} theme={theme.title || THEME_NAMES[theme.preset]} />
+            <ResultsTable candidates={candidates} sessionId={sessionId || ''} historySaved={historySaved} />
           </div>
         )}
       </main>

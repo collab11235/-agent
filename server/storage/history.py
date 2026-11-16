@@ -8,6 +8,10 @@ from models.schemas import CandidateResult, SessionInfo
 from server.storage.configuration import connection
 
 
+class CandidateReviewConflict(Exception):
+    pass
+
+
 def _initialize(conn):
     if conn.execute("SELECT to_regclass('hopewise_analysis_history')").fetchone()[0]:
         return
@@ -62,7 +66,7 @@ def list_batches():
                 coalesce(sum((details->'counts'->>'other')::int), 0)
             FROM hopewise_analysis_history
         """).fetchone()
-        rows = conn.execute("""SELECT id, created_at, details - 'candidates' - 'configuration'
+        rows = conn.execute("""SELECT id, created_at, details - 'candidates' - 'configuration' - 'candidate_reviews' - 'interview_reviews'
             FROM hopewise_analysis_history ORDER BY created_at DESC, id DESC""").fetchall()
     return {"batches": [_serialize(row) for row in rows], "stats": {
         "batches": total, "total": files, "passed": passed, "scored": scored,
@@ -85,7 +89,56 @@ def update_batch(key: UUID, values: dict):
                             (Jsonb(values), key)).rowcount == 1
 
 
+def save_candidate_review(key: UUID, candidate_id: UUID, values: dict) -> dict | None:
+    candidate_key = str(candidate_id)
+    with connection() as conn:
+        _initialize(conn)
+        row = conn.execute("SELECT details FROM hopewise_analysis_history WHERE id=%s FOR UPDATE", (key,)).fetchone()
+        if not row:
+            return None
+        details = row[0]
+        candidate = next((entry for entry in details["candidates"] if entry["candidate_id"] == candidate_key), None)
+        analysis = candidate.get("analysis") if candidate else None
+        report = analysis.get("report") if analysis else None
+        if not report:
+            return None
+        question_keys = {
+            f"{kind}-{index}"
+            for kind, questions in (("common", analysis.get("common_questions") or []),
+                                    ("personal", report.get("questions") or []))
+            for index in range(len(questions))
+        }
+        if values["questions"].keys() - question_keys:
+            raise ValueError("复核问题与该候选人的报告不匹配。")
+        reviews = details.get("candidate_reviews", {})
+        revision = reviews.get(candidate_key, {}).get("revision", 0)
+        if values["revision"] != revision:
+            raise CandidateReviewConflict
+        updated = {**values, "revision": revision + 1}
+        reviews[candidate_key] = updated
+        conn.execute("UPDATE hopewise_analysis_history SET details=details || %s WHERE id=%s",
+                     (Jsonb({"candidate_reviews": reviews}), key))
+        return updated
+
+
 def delete_batch(key: UUID):
     with connection() as conn:
         _initialize(conn)
         return conn.execute("DELETE FROM hopewise_analysis_history WHERE id=%s", (key,)).rowcount == 1
+
+
+def save_interview_review(key: UUID, candidate_id: UUID, revision: int, values: dict) -> dict | None:
+    candidate_key = str(candidate_id)
+    with connection() as conn:
+        _initialize(conn)
+        row = conn.execute("SELECT details FROM hopewise_analysis_history WHERE id=%s FOR UPDATE", (key,)).fetchone()
+        if not row or not any(entry["candidate_id"] == candidate_key for entry in row[0]["candidates"]):
+            return None
+        reviews = row[0].get("interview_reviews", {})
+        if reviews.get(candidate_key, {}).get("revision", 0) != revision:
+            raise CandidateReviewConflict
+        saved = {**values, "revision": revision + 1}
+        reviews[candidate_key] = saved
+        conn.execute("UPDATE hopewise_analysis_history SET details=details || %s WHERE id=%s",
+                     (Jsonb({"interview_reviews": reviews}), key))
+        return saved

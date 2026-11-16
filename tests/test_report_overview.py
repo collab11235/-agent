@@ -1,7 +1,12 @@
-import pytest
+from io import BytesIO
 
-from models.schemas import CandidateResult
-from server.export.analysis import html_report, match_level
+import pytest
+from docx import Document
+
+from agents.interview_review import prioritize_questions
+from models.schemas import CandidateResult, InterviewQuestion, RequirementCheck
+from server.export.analysis import html_report, match_level, word_report
+from workbuddy.report_text import report_text
 
 
 @pytest.mark.parametrize(("score", "label"), [
@@ -25,3 +30,100 @@ def test_high_score_still_surfaces_missing_required_evidence():
     assert "必备项待核实 · 简历缺少可核对的证据" in html
     assert "Python 开发" in html
     assert "<details class='detail'>" in html
+
+
+def test_report_formats_show_branching_questions_and_hide_legacy_signals():
+    candidate = CandidateResult(candidate_id="demo", file_name="sample.docx", analysis={
+        "fit_score": 80, "explanation": [], "report": {
+            "summary": "负责监控自动化",
+            "questions": [
+                {"topic": "project", "target": "监控项目", "gap": "未说明个人负责范围",
+                 "evidence": "参与告警规则迁移", "candidate_preparation": "准备一份规则迁移实例",
+                 "question": "你在迁移中做了哪一步？", "follow_up": "",
+                 "follow_ups": [{"when": "若负责配置规则", "question": "如何验证告警生效？"},
+                                {"when": "若只参与协作", "question": "你独立负责过哪个环节？"}],
+                 "signals": "旧版标准不应显示"},
+                {"target": "旧版问题", "question": "请介绍项目背景。", "follow_up": "项目持续多久？",
+                 "signals": "旧版标准不应显示"},
+            ],
+            "candidate_questions": ["团队如何衡量误报率？"],
+        },
+    })
+    html = html_report(candidate, "独立交付")
+    docx = Document(BytesIO(word_report(candidate, "独立交付")))
+    word = "\n".join(paragraph.text for paragraph in docx.paragraphs)
+    text = report_text({"completed": 1, "total": 1, "failed": 0, "status": "done"}, [
+        {"score": 80, "name": "候选人", "report": "http://localhost/report",
+         "analysis": candidate.analysis.model_dump()},
+    ])
+    for rendered in (html, word, text):
+        for expected in ("项目缺口", "未说明个人负责范围", "参与告警规则迁移", "准备一份规则迁移实例",
+                         "若负责配置规则", "如何验证告警生效？", "若只参与协作", "你独立负责过哪个环节？",
+                         "项目持续多久？"):
+            assert expected in rendered
+        assert "旧版标准不应显示" not in rendered
+        assert "候选人可反问" not in rendered
+        assert "团队如何衡量误报率？" not in rendered
+        assert rendered.count("面试提问与追问") == 1
+
+
+def test_grouped_report_keeps_distinct_checks_and_shows_first_and_follow_up_questions():
+    candidate = CandidateResult(candidate_id="demo", file_name="sample.pdf", analysis={
+        "fit_score": 80, "explanation": [],
+        "report": {
+            "summary": "有运维经验",
+            "observations": [{"label": "差距｜故障恢复", "finding": "恢复过程需要核验"}],
+            "questions": [
+                {"target": "故障恢复", "requirement": "故障恢复", "topic": "jd",
+                 "question": "你如何从这次中断恢复？",
+                 "follow_ups": [{"when": "", "question": "怎样验证恢复成功？"}],
+                 "evidence": "参与恢复演练", "location": {"label": "第 2 页", "page": 2}},
+                {"target": "故障恢复", "topic": "project",
+                 "question": "为什么选择异地切换？"},
+            ],
+        },
+        "common_questions": [
+            {"target": "故障恢复", "requirement": "故障恢复", "question": "说一次故障恢复经历。",
+             "follow_up": "怎样验证恢复成功?"},
+            {"target": "个人贡献", "question": "你独立负责哪个环节？", "follow_up": "你做了怎样的取舍？"},
+        ],
+    })
+    html = html_report(candidate, "独立交付", preview_url="/resume/sample")
+    word = "\n".join(paragraph.text for paragraph in Document(BytesIO(word_report(candidate, "独立交付"))).paragraphs)
+    text = report_text({"completed": 1, "total": 1, "failed": 0, "status": "done"}, [
+        {"score": 80, "name": "候选人", "report": "http://localhost/report",
+         "analysis": candidate.analysis.model_dump()},
+    ])
+    assert html.count('<article class="question">') == 3
+    assert html.count('<p class="first-question">') == 3
+    assert html.index("怎样验证恢复成功？") < html.index("查看核验依据与补充材料")
+    assert "/resume/sample#page=2" in html
+    for rendered in (html, word, text):
+        assert rendered.index("候选人亮点与差距") < rendered.index("面试提问与追问")
+        assert rendered.count("怎样验证恢复成功？") == 1
+        assert "怎样验证恢复成功?" not in rendered
+        for expected in ("候选人专属", "同岗通用", "为什么选择异地切换？", "你独立负责哪个环节？",
+                         "你做了怎样的取舍？", "说一次故障恢复经历。", "恢复过程需要核验"):
+            assert expected in rendered
+
+
+def test_prioritizing_jd_gaps_keeps_project_and_theme_questions():
+    checks = [RequirementCheck(requirement=f"岗位条件{i}", status="missing", reason="简历未披露")
+              for i in range(6)]
+    questions = [
+        InterviewQuestion(topic="jd", target=check.requirement, question="你有哪些相关经历？", requirement=check.requirement)
+        for check in checks[:4]
+    ] + [
+        InterviewQuestion(topic="project", target="监控项目", question="你负责哪个环节？"),
+        InterviewQuestion(topic="theme", target="业务成果", question="误报率是怎么统计的？"),
+    ]
+
+    selected = prioritize_questions(questions, checks)
+    assert len(selected) == 6
+    assert selected[0].requirement == checks[0].requirement
+    assert {question.topic for question in selected} == {"jd", "project", "theme"}
+
+    fallback = prioritize_questions([], checks)[0]
+    assert fallback.requirement == checks[0].requirement
+    assert fallback.candidate_preparation
+    assert len(fallback.follow_ups) == 2

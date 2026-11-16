@@ -47,6 +47,8 @@ class SavedJobStore:
         jd_text: str,
         structured: JobDescriptionStructured,
         scoring_schema: ScoringSchema,
+        summary: str = "",
+        interview_focus: str = "",
     ) -> SavedJobProfile:
         key = self._normalize_name(name)
         data = self._load()
@@ -61,6 +63,8 @@ class SavedJobStore:
             scoring_schema=scoring_schema,
             created_at=now,
             updated_at=now,
+            summary=summary,
+            interview_focus=interview_focus,
         )
         data[key] = profile.model_dump()
         self._write(data)

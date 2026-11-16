@@ -1,8 +1,6 @@
 """
-STEP 2 + STEP 3 — Resume Processing LangGraph Pipeline (PER RESUME)
-
-Graph: START → parse_file → llm_extract → evaluate → END
-       Error edges skip remaining nodes and land on END.
+Resume processing for one file. After parsing,
+one model response supplies the candidate profile, evidence, and interview questions.
 
 Progress events are sent to the WebSocket manager at each stage transition.
 """
@@ -22,14 +20,17 @@ from pydantic import ValidationError
 
 from core.config import get_settings
 from core.logging_config import get_logger
-from models.schemas import ResumeStructured, EvaluationResult, DimensionEvaluation, ScoringSchema
+from core.model_settings import get_model_config
+from models.schemas import EvaluationResult, JobDescriptionStructured, ResumeAssessment, ScoringSchema
+from agents.interview_review import (
+    common_questions, locate_evidence, prioritize_questions, required_items, verify_requirements,
+)
+from tools.parse_result import SourcePart
 from agents.analysis_theme import grounded_report, match_evidence, validate_dimensions
-from agents.initial_screen import HardRequirement, find_conflict
 from tools.pdf_tool import parse_pdf
 from tools.docx_tool import parse_docx
 from tools.ocr_tool import parse_with_ocr
 from agents.llm_client import build_chain, invoke_with_retry
-from agents.graduation_screening import evaluate_graduation_year_filter
 from server.ws.manager import manager
 
 logger = get_logger(__name__)
@@ -37,34 +38,18 @@ _settings = get_settings()
 
 OCR_CONFIDENCE_THRESHOLD = 0.5  # trigger OCR when primary confidence < this
 
-# Evaluation result cache — keyed by (file_hash, jd_hash)
+# Combined model response cache, scoped to model, prompt, text and rubric.
 _eval_cache = diskcache.Cache(_settings.CACHE_DIR)
-_extract_cache = diskcache.Cache(_settings.CACHE_DIR)
 _prompt_dir = Path(__file__).resolve().parents[1] / "prompts"
-_provider = hashlib.sha256(_settings.XAI_BASE_URL.encode()).hexdigest()
 
 
 def _model_cache_key(prompt: str, inputs: str) -> str:
     revision = hashlib.sha256((_prompt_dir / f"{prompt}.yaml").read_bytes()).hexdigest()
-    return f"{prompt}:v2:{_provider}:{_settings.MODEL_NAME}:{revision}:{inputs}"
+    return f"{prompt}:v3:{get_model_config().cache_key}:{revision}:{inputs}"
 
 # ─── Lazy chain builders ───────────────────────────────────────────────────────
-_resume_chain = None
-_eval_chain = None
-
-
-def _get_resume_chain():
-    global _resume_chain
-    if _resume_chain is None:
-        _resume_chain = build_chain("resume_parsing", ResumeStructured)
-    return _resume_chain
-
-
 def _get_eval_chain():
-    global _eval_chain
-    if _eval_chain is None:
-        _eval_chain = build_chain("evaluation", DimensionEvaluation)
-    return _eval_chain
+    return build_chain("evaluation", ResumeAssessment)
 
 
 # ─── LangGraph State ──────────────────────────────────────────────────────────
@@ -79,28 +64,21 @@ class ResumeState(TypedDict):
     candidate_id: str
     jd_structured: dict     # JobDescriptionStructured.model_dump()
     scoring_schema: dict    # ScoringSchema.model_dump()
-    graduation_filter: dict
-    initial_rules: list[dict]
 
     # ── Parsing stage ──
     raw_text: Optional[str]
+    source_parts: list[SourcePart]
     parse_method: str       # "primary" | "ocr" | "failed"
-    parse_confidence: float
     parse_error: Optional[str]
 
-    # ── LLM extraction stage ──
     resume_structured: Optional[dict]
-    llm_error: Optional[str]
 
     # ── Screening stage ──
     screening_reason: Optional[str]
     screening_outcome: str
-    graduation_year_info: Optional[dict]
-    initial_screen: Optional[dict]
 
     # ── Evaluation stage ──
     evaluation: Optional[dict]
-    eval_error: Optional[str]
 
     # ── Final ──
     stage: str              # queued|parsing|extracting|screening|evaluating|done|error|skipped|filtered|review
@@ -137,7 +115,6 @@ async def parse_file_node(state: ResumeState) -> dict[str, Any]:
         return {
             "raw_text": None,
             "parse_method": "failed",
-            "parse_confidence": 0.0,
             "parse_error": f"Cannot read file: {e}",
             "stage": "error",
             "error": "无法读取此简历文件。",
@@ -157,7 +134,6 @@ async def parse_file_node(state: ResumeState) -> dict[str, Any]:
         return {
             "raw_text": None,
             "parse_method": "failed",
-            "parse_confidence": 0.0,
             "parse_error": "此简历的文件格式不受支持。",
             "stage": "error",
             "error": "此简历的文件格式不受支持。",
@@ -167,7 +143,6 @@ async def parse_file_node(state: ResumeState) -> dict[str, Any]:
         return {
             "raw_text": None,
             "parse_method": "failed",
-            "parse_confidence": 0.0,
             "parse_error": result.error or "Empty text extracted",
             "stage": "error",
             "error": "未能提取简历文本，请检查文件内容。",
@@ -175,263 +150,105 @@ async def parse_file_node(state: ResumeState) -> dict[str, Any]:
 
     return {
         "raw_text": result.text,
+        "source_parts": result.parts,
         "parse_method": result.method,
-        "parse_confidence": result.confidence,
         "parse_error": None,
-        "stage": "extracting",
-    }
-
-
-async def llm_extract_node(state: ResumeState) -> dict[str, Any]:
-    """STEP 2b: Send parsed text to LLM → structured ResumeJSON."""
-    await _emit(state["session_id"], state["candidate_id"], "extracting",
-                "正在提取简历信息…")
-
-    started = perf_counter()
-    text_hash = hashlib.sha256((state["raw_text"] or "").encode()).hexdigest()
-    cache_key = _model_cache_key("resume_parsing", text_hash)
-    try:
-        cached = _extract_cache.get(cache_key) if state.get("file_hash") else None
-        raw = cached if cached is not None else await invoke_with_retry(_get_resume_chain(), {"resume_text": state["raw_text"]})
-        structured = ResumeStructured(**raw)
-        if cached is None and state.get("file_hash"):
-            _extract_cache[cache_key] = structured.model_dump()
-        logger.info("resume_stage_time", stage="extraction", cached=cached is not None, seconds=round(perf_counter() - started, 3))
-        return {
-            "resume_structured": structured.model_dump(),
-            "llm_error": None,
-            "stage": "screening",
-        }
-    except ValidationError as e:
-        logger.error("resume_validation_error", file=state["file_name"], error=str(e))
-        return {
-            "resume_structured": None,
-            "llm_error": f"Validation error: {e}",
-            "stage": "error",
-            "error": "模型返回的简历信息格式有误，请重试。",
-        }
-    except Exception as e:
-        logger.error("resume_llm_error", file=state["file_name"], error=str(e))
-        return {
-            "resume_structured": None,
-            "llm_error": str(e),
-            "stage": "error",
-            "error": "模型提取简历信息失败，请重试。",
-        }
-
-
-async def screen_candidate_node(state: ResumeState) -> dict[str, Any]:
-    """STEP 2c: Apply optional graduation-year screening before evaluation."""
-    await _emit(
-        state["session_id"],
-        state["candidate_id"],
-        "screening",
-        "正在检查毕业年份…",
-    )
-
-    screening = evaluate_graduation_year_filter(
-        jd_structured=state["jd_structured"],
-        resume_structured=state["resume_structured"] or {},
-        config_dict=state.get("graduation_filter"),
-    )
-
-    return {
-        "screening_reason": screening["screening_reason"],
-        "screening_outcome": screening["screening_outcome"],
-        "graduation_year_info": screening["graduation_year_info"],
-        "stage": screening["stage"],
-        "error": None,
+        "stage": "evaluating",
     }
 
 
 async def evaluate_node(state: ResumeState) -> dict[str, Any]:
-    """STEP 3: Evaluate candidate fit against JD using per-dimension scoring."""
     await _emit(state["session_id"], state["candidate_id"], "evaluating",
-                "正在计算岗位匹配分数…")
+                "正在核对岗位证据并生成面试问题…")
 
-    # Build cache key from file content hash + JD content hash
-    jd_hash = hashlib.sha256(json.dumps(
-        {"job": state["jd_structured"], "rubric": state["scoring_schema"]},
-        sort_keys=True, ensure_ascii=False,
-    ).encode()).hexdigest()
-    text_hash = hashlib.sha256((state.get("raw_text") or "").encode()).hexdigest()
-    cache_key = _model_cache_key("evaluation", f"{text_hash}:{jd_hash}")
+    resume_text = state["raw_text"] or ""
+    text_hash = hashlib.sha256(resume_text.encode()).hexdigest()
+    job = state["jd_structured"]
+    rubric = ScoringSchema.model_validate(state["scoring_schema"])
+    items = required_items(JobDescriptionStructured.model_validate(job), job.get("review_requirements", []))
+    rubric_json = rubric.model_dump_json()
+    focus = {key: job[key] for key in ("interview_focus", "round_focus") if job.get(key)}
+    job_json = json.dumps({key: value for key, value in job.items()
+                          if key not in {"interview_focus", "round_focus"}}, ensure_ascii=False, sort_keys=True)
+    focus_json = json.dumps(focus, ensure_ascii=False)
+    job_hash = hashlib.sha256(f"{job_json}\n{rubric_json}\n{focus_json}".encode()).hexdigest()
+    cache_key = _model_cache_key("evaluation", f"{text_hash}:{job_hash}")
     started = perf_counter()
     cached = False
     try:
-        # ── Cache hit: return persisted evaluation ────────────────────────────
-        if state.get("file_hash") and cache_key in _eval_cache:
-            cached = True
-            cached_eval = _eval_cache[cache_key]
-            logger.info("eval_cache_hit", file=state["file_name"])
-            evaluation = EvaluationResult(**cached_eval)
-        else:
-            jd_json = json.dumps(state["jd_structured"], ensure_ascii=False)
-            resume_text = state.get("raw_text") or ""
-            scoring_schema_json = json.dumps(state["scoring_schema"], ensure_ascii=False)
-
+        raw = _eval_cache.get(cache_key) if state.get("file_hash") else None
+        cached = raw is not None
+        if not cached:
             raw = await invoke_with_retry(_get_eval_chain(), {
-                "jd_json": jd_json,
+                "jd_json": job_json,
                 "resume_text": resume_text,
-                "scoring_schema_json": scoring_schema_json,
+                "scoring_schema_json": rubric_json,
+                "required_items_json": json.dumps(items, ensure_ascii=False),
+                "focus_json": focus_json,
             })
-            dim_eval = DimensionEvaluation(**raw)
+        assessment = ResumeAssessment.model_validate(raw)
+        if assessment.report is None:
+            raise ValueError("分析报告缺失")
 
-            # ── Assemble score from dimensions (pure Python) ──────────────────
-            rubric = ScoringSchema.model_validate(state["scoring_schema"])
-            scores = validate_dimensions(rubric, dim_eval)
-            scores = [
-                row if match_evidence(row.evidence, resume_text) else row.model_copy(update={
-                    "score": 0, "evidence": "", "reason": "简历中缺少可核对的直接证据，建议面试核实。",
-                })
-                for row in scores
-            ]
-            if dim_eval.report is None:
-                raise ValueError("分析报告缺失")
-            report = grounded_report(dim_eval.report.model_dump(), resume_text)
-            fit_score = sum(row.score for row in scores)
+        parts = state["source_parts"]
+        checks = verify_requirements(items, assessment.required_checks, parts)
+        scores = []
+        for row in validate_dimensions(rubric, assessment):
+            if match_evidence(row.evidence, resume_text):
+                scores.append(row.model_copy(update={"location": locate_evidence(row.evidence, parts)}))
+            else:
+                scores.append(row.model_copy(update={
+                    "score": 0, "evidence": "", "location": None,
+                    "reason": "简历中缺少可核对的直接证据，建议面试核实。",
+                }))
 
-            # Top 3 bullets: from dimensions with highest max_points
-            top3_names = [d.name for d in sorted(rubric.dimensions, key=lambda d: -d.max_points)[:3]]
-            score_map = {ds.name: ds.reason for ds in scores}
-            explanation = [score_map.get(n, "暂无该维度的评分理由。") for n in top3_names]
+        report = grounded_report(assessment.report.model_dump(), resume_text)
+        for item in [*report.observations, *report.questions]:
+            item.location = locate_evidence(item.evidence, parts)
+        report.observations = report.observations[:3]
+        report.questions = prioritize_questions(report.questions, checks)
+        score_map = {row.name: row.reason for row in scores}
+        priority_dimensions = sorted(rubric.dimensions, key=lambda dim: -dim.max_points)[:3]
+        needs_review = any(check.status != "supported" for check in checks)
+        evaluation = EvaluationResult(
+            fit_score=None if needs_review else sum(row.score for row in scores),
+            explanation=[score_map[dim.name] for dim in priority_dimensions],
+            dimensions=scores, rubric=rubric.dimensions, report=report,
+            required_checks=checks, common_questions=common_questions(items),
+        )
+        if not cached and state.get("file_hash"):
+            _eval_cache[cache_key] = assessment.model_dump()
 
-            evaluation = EvaluationResult(
-                fit_score=fit_score, explanation=explanation,
-                dimensions=scores, rubric=rubric.dimensions, report=report,
-            )
-
-            # Persist result for future uploads of the same resume+JD pair
-            if state.get("file_hash"):
-                _eval_cache[cache_key] = evaluation.model_dump()
-
-        logger.info("resume_stage_time", stage="evaluation", cached=cached, seconds=round(perf_counter() - started, 3))
-        # Extract candidate name for the result
-        personal = state["resume_structured"].get("personal_info", {})
-        first = personal.get("first_name") or ""
-        last = personal.get("last_name") or ""
-        name = f"{first} {last}".strip() or None
-
-        result_data = {
-            "candidate_id": state["candidate_id"],
-            "file_name": state["file_name"],
-            "name": name,
-            "email": personal.get("email"),
-            "phone": personal.get("phone"),
-            "score": evaluation.fit_score,
-            "explanation": evaluation.explanation,
-            "analysis": evaluation.model_dump(),
-            "stage": "done",
-            "parse_method": state["parse_method"],
-            "error": None,
-            "screening_outcome": state.get("screening_outcome", "ranked"),
-            "screening_reason": state.get("screening_reason"),
-            "graduation_year_info": state.get("graduation_year_info"),
-            "preview_available": state.get("file_type") == "pdf",
-        }
-
-        # Emit final result
-        await manager.send(state["session_id"], {
-            "type": "result",
-            "session_id": state["session_id"],
-            "candidate_id": state["candidate_id"],
-            "result": result_data,
-        })
-
+        resume = assessment.resume.model_dump()
         return {
+            "resume_structured": resume,
             "evaluation": evaluation.model_dump(),
-            "eval_error": None,
-            "stage": "done",
+            "stage": "review" if needs_review else "done",
+            "screening_outcome": "review" if needs_review else "ranked",
+            "screening_reason": "岗位必备项需要人工核验。" if needs_review else None,
             "error": None,
         }
-    except ValidationError as e:
-        logger.error("eval_validation_error", file=state["file_name"], error=str(e))
-        return {
-            "evaluation": None,
-            "eval_error": str(e),
-            "stage": "error",
-            "error": "模型返回的评分格式有误，请重试。",
-        }
-    except Exception as e:
-        logger.error("eval_llm_error", file=state["file_name"], error=str(e))
-        return {
-            "evaluation": None,
-            "eval_error": str(e),
-            "stage": "error",
-            "error": "简历评分失败，请重试。",
-        }
+    except ValidationError as exc:
+        logger.warning("resume_assessment_invalid", file=state["file_name"], issues=exc.error_count())
+        return {"stage": "error", "error": "模型返回的分析格式有误，请重试。"}
+    except Exception as exc:
+        logger.warning("resume_assessment_failed", file=state["file_name"], error_type=type(exc).__name__)
+        return {"stage": "error", "error": "简历分析失败，请重试。"}
+    finally:
+        logger.info("resume_stage_time", stage="evaluation", cached=cached,
+                    seconds=round(perf_counter() - started, 3))
 
-
-# ─── Conditional routing ──────────────────────────────────────────────────────
-
-async def initial_screen_node(state: ResumeState) -> dict:
-    await _emit(state["session_id"], state["candidate_id"], "initial_screen", "正在核对岗位硬条件…")
-    if state.get("parse_method") == "ocr" or state.get("parse_confidence", 0) < 1:
-        return {}
-    rules = [HardRequirement.model_validate(item) for item in state["initial_rules"]]
-    conflict = find_conflict(state.get("raw_text") or "", rules)
-    if conflict is None:
-        return {}
-    rule, quote = conflict
-    return {
-        "stage": "filtered", "screening_outcome": "filtered",
-        "screening_reason": f"硬条件「{rule.requirement}」与简历自述有明确冲突。",
-        "initial_screen": {"requirement": rule.requirement, "evidence": quote},
-    }
-
-
-def route_after_parse(state: ResumeState) -> str:
-    if state.get("parse_method") == "failed" or state.get("stage") == "error":
-        return "end_error"
-    return "initial_screen" if state.get("initial_rules") else "llm_extract"
-
-
-def route_after_initial(state: ResumeState) -> str:
-    return "end_final" if state.get("initial_screen") else "llm_extract"
-
-
-def route_after_extract(state: ResumeState) -> str:
-    if state.get("stage") == "error" or state.get("resume_structured") is None:
-        return "end_error"
-    return "screen_candidate"
-
-
-def route_after_screen(state: ResumeState) -> str:
-    if state.get("stage") == "evaluating":
-        return "evaluate"
-    return "end_final"
-
-
-# ─── Graph compilation ────────────────────────────────────────────────────────
 
 def build_resume_graph():
     builder = StateGraph(ResumeState)
-
     builder.add_node("parse_file", parse_file_node)
-    builder.add_node("check_hard_requirements", initial_screen_node)
-    builder.add_node("llm_extract", llm_extract_node)
-    builder.add_node("screen_candidate", screen_candidate_node)
     builder.add_node("evaluate", evaluate_node)
-
     builder.add_edge(START, "parse_file")
     builder.add_conditional_edges(
-        "parse_file",
-        route_after_parse,
-        {"llm_extract": "llm_extract", "initial_screen": "check_hard_requirements", "end_error": END},
-    )
-    builder.add_conditional_edges("check_hard_requirements", route_after_initial, {"llm_extract": "llm_extract", "end_final": END})
-    builder.add_conditional_edges(
-        "llm_extract",
-        route_after_extract,
-        {"screen_candidate": "screen_candidate", "end_error": END},
-    )
-    builder.add_conditional_edges(
-        "screen_candidate",
-        route_after_screen,
-        {"evaluate": "evaluate", "end_final": END},
+        "parse_file", lambda state: "end" if state["stage"] == "error" else "evaluate",
+        {"evaluate": "evaluate", "end": END},
     )
     builder.add_edge("evaluate", END)
-
     return builder.compile()
 
 

@@ -18,15 +18,13 @@ from starlette.concurrency import run_in_threadpool
 
 from core.config import get_settings
 from core.logging_config import get_logger
+from core.model_settings import ModelSettingsError, get_model_config, use_model_config
 from models.schemas import (
     AnalysisTheme,
-    GraduationYearFilterConfig,
     StartProcessingResponse,
     ScoringSchema,
 )
-from agents.analysis_theme import build_rubric, theme_title
-from agents.initial_screen import HardRequirement
-from pydantic import TypeAdapter
+from agents.analysis_theme import build_rubric
 from server.export.analysis import html_report, word_report
 from agents.jd_agent import parse_job_description
 from server.routes.jobs import lookup_job
@@ -59,10 +57,9 @@ async def process_resumes(
     jd_text: str = Form(...),
     files: list[UploadFile] = File(...),
     scoring_schema_json: str | None = Form(None),
-    graduation_filter_json: str | None = Form(None),
-    analysis_theme_json: str | None = Form(None),
+    interview_focus: str | None = Form(None, max_length=500),
+    round_focus: str = Form("", max_length=500),
     saved_job_name: str | None = Form(None),
-    initial_rules_json: str | None = Form(None),
 ):
     """
     Accepts the raw JD text + uploaded resume files.
@@ -77,13 +74,12 @@ async def process_resumes(
         raise HTTPException(status_code=413, detail="每批最多上传 60 份简历。")
     if sum(file.size or 0 for file in files) > MAX_BATCH_BYTES:
         raise HTTPException(status_code=413, detail="每批文件总大小不能超过 200 MiB。")
+    saved_rules = []
+    saved_focus = ""
     try:
-        rules = TypeAdapter(list[HardRequirement]).validate_json(initial_rules_json) if initial_rules_json else []
-        if len(rules) > 5:
-            raise ValueError("每批最多五项硬条件。")
-    except ValueError as exc:
-        raise HTTPException(400, "初筛规则无效，请填写最多五项硬条件及对应的明确否定自述。") from exc
-
+        model_config = await run_in_threadpool(get_model_config)
+    except ModelSettingsError as exc:
+        raise HTTPException(503, str(exc)) from None
     # ── Step 1: Parse JD (cached) ──────────────────────────────────────────────
     try:
         if saved_job_name:
@@ -92,14 +88,20 @@ async def process_resumes(
                 raise HTTPException(409, "岗位配置已变化，请重新选择已保存岗位。")
             jd_id = hashlib.sha256(saved.jd_text.strip().encode()).hexdigest()
             jd_structured, scoring_schema = saved.structured, saved.scoring_schema
+            saved_rules = saved.initial_rules or []
+            saved_focus = saved.interview_focus
         else:
-            jd_id, jd_structured, scoring_schema = await parse_job_description(jd_text)
+            with use_model_config(model_config):
+                jd_id, jd_structured, scoring_schema = await parse_job_description(jd_text)
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail="岗位解析失败，请重试。")
 
     jd_dict = jd_structured.model_dump()
+    jd_dict["job_description"] = jd_text.strip()
+    if saved_rules:
+        jd_dict["review_requirements"] = list(dict.fromkeys(rule.requirement for rule in saved_rules))
 
     # Use user-supplied schema if provided, otherwise fall back to the generated one
     if scoring_schema_json:
@@ -111,20 +113,14 @@ async def process_resumes(
         scoring_schema_dict = scoring_schema.model_dump()
 
     try:
-        theme = AnalysisTheme.model_validate_json(analysis_theme_json) if analysis_theme_json else AnalysisTheme()
-        scoring_schema_dict = build_rubric(ScoringSchema.model_validate(scoring_schema_dict), theme).model_dump()
+        scoring_schema_dict = build_rubric(ScoringSchema.model_validate(scoring_schema_dict), AnalysisTheme()).model_dump()
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail="评分标准或分析主题设置有误。") from exc
+        raise HTTPException(status_code=400, detail="岗位评分标准设置有误。") from exc
 
-    if graduation_filter_json:
-        try:
-            graduation_filter_dict = GraduationYearFilterConfig(
-                **_json.loads(graduation_filter_json)
-            ).model_dump()
-        except Exception as e:
-            raise HTTPException(status_code=400, detail="毕业年份筛选条件有误，请检查后重试。")
-    else:
-        graduation_filter_dict = GraduationYearFilterConfig().model_dump()
+    focus = (saved_focus if interview_focus is None else interview_focus).strip()
+    round_focus = round_focus.strip()
+    jd_dict["interview_focus"] = focus
+    jd_dict["round_focus"] = round_focus
 
     # ── Validate & stream files to disk ───────────────────────────────────────
     os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
@@ -168,26 +164,24 @@ async def process_resumes(
         raise HTTPException(status_code=400, detail="没有可处理的简历。请上传非空且不超过 20 MB 的 PDF 或 DOCX 文件。")
 
     # ── Create session & launch pipeline asynchronously ───────────────────────
-    session_id = create_session(jd_id, len(valid_files), theme_title(theme), jd_structured.role_title)
-    asyncio.create_task(
-        run_pipeline(
-            valid_files,
-            session_id,
-            jd_dict,
-            scoring_schema_dict,
-            graduation_filter_dict,
-            [rule.model_dump() for rule in rules],
-            {
-                "job_name": saved_job_name or jd_structured.role_title,
-                "job_description": jd_text,
-                "job": jd_dict,
-                "theme": theme.model_dump(),
-                "scoring_schema": scoring_schema_dict,
-                "graduation_filter": graduation_filter_dict,
-                "initial_rules": [rule.model_dump() for rule in rules],
-            },
+    session_id = create_session(jd_id, len(valid_files), "", jd_structured.role_title)
+    with use_model_config(model_config):
+        asyncio.create_task(
+            run_pipeline(
+                valid_files,
+                session_id,
+                jd_dict,
+                scoring_schema_dict,
+                configuration_snapshot={
+                    "job_name": saved_job_name or jd_structured.role_title,
+                    "job_description": jd_text,
+                    "job": jd_dict,
+                    "interview_focus": focus,
+                    "round_focus": round_focus,
+                    "scoring_schema": scoring_schema_dict,
+                },
+            )
         )
-    )
 
     logger.info(
         "pipeline_started",
@@ -246,11 +240,12 @@ async def analysis_status(session_id: UUID):
             for row in get_progress(key) if row["stage"] in stages
         )
     for candidate in get_results(key):
-        if candidate.stage == "done" and candidate.analysis and candidate.analysis.report:
+        if candidate.analysis and candidate.analysis.report:
             base = f"../report/{key}/{UUID(candidate.candidate_id)}"
             name = escape(candidate.name or candidate.file_name)
+            status = f"{candidate.score}/100" if candidate.score is not None else "评分暂缓"
             entries.append(
-                f'<li>{name} · {candidate.score}/100 · '
+                f'<li>{name} · {status} · '
                 f'<a href="{base}.html">查看完整报告</a> · <a href="{base}.docx">下载 Word</a></li>'
             )
         elif candidate.stage in {"error", "review", "filtered", "skipped"}:
@@ -278,7 +273,8 @@ def export_analysis(session_id: str, candidate_id: str, format: str):
     headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
     if format == "html":
         headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
-        return HTMLResponse(html_report(candidate, session.theme_title, session.role_title), headers=headers)
+        preview = f"/api/resumes/preview-file/{session_id}/{candidate_id}" if candidate.preview_available else ""
+        return HTMLResponse(html_report(candidate, session.theme_title, session.role_title, preview), headers=headers)
     if format == "docx":
         headers["Content-Disposition"] = 'attachment; filename="hopewise-resume-report.docx"'
         return Response(word_report(candidate, session.theme_title, session.role_title), headers=headers,
@@ -316,6 +312,9 @@ async def get_resume_preview(session_id: str, candidate_id: str):
 
 @router.delete("/session/{session_id}")
 async def delete_resume_session(session_id: str):
+    session = get_session(session_id)
+    if session and session.status == "processing":
+        raise HTTPException(status_code=409, detail="请在本批分析完成后再结束会话。")
     if not close_session(session_id):
         raise HTTPException(status_code=404, detail="找不到本次筛选记录。")
     return {"message": "本次筛选已结束。"}

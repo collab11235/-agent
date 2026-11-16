@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from core.config import get_settings
 from core.logging_config import get_logger
+from core.model_settings import get_model_config, use_model_config
 from models.schemas import JobDescriptionStructured, ScoringSchema
 from agents.llm_client import build_chain, invoke_with_retry
 from agents.scoring_schema_agent import generate_scoring_schema
@@ -21,14 +22,10 @@ logger = get_logger(__name__)
 settings = get_settings()
 
 _cache = diskcache.Cache(settings.CACHE_DIR)
-_jd_chain = None  # lazy-init
 
 
 def _get_jd_chain():
-    global _jd_chain
-    if _jd_chain is None:
-        _jd_chain = build_chain("jd_parsing", JobDescriptionStructured)
-    return _jd_chain
+    return build_chain("jd_parsing", JobDescriptionStructured)
 
 
 def _hash_jd(text: str) -> str:
@@ -46,9 +43,10 @@ async def parse_job_description(jd_text: str) -> tuple[str, JobDescriptionStruct
     LLM calls are made ONLY when the JD has not been seen before.
     """
     jd_id = _hash_jd(jd_text)
+    config = get_model_config()
 
     # ── Cache hit ──────────────────────────────────────────────────────────────
-    cache_key = f"jd:zh-CN:{jd_id}"
+    cache_key = f"jd:zh-CN:{config.cache_key}:{jd_id}"
     if cache_key in _cache:
         logger.info("jd_cache_hit", jd_id=jd_id)
         cached_dict = _cache[cache_key]
@@ -72,5 +70,6 @@ async def parse_job_description(jd_text: str) -> tuple[str, JobDescriptionStruct
         _cache[cache_key] = structured.model_dump()
         logger.info("jd_parsed_and_cached", jd_id=jd_id, role=structured.role_title)
 
-    scoring_schema = await generate_scoring_schema(structured, jd_id)
+    with use_model_config(config):
+        scoring_schema = await generate_scoring_schema(structured, jd_id)
     return jd_id, structured, scoring_schema

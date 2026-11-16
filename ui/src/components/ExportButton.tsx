@@ -39,7 +39,7 @@ export const ExportButton: React.FC<Props> = ({ sessionId, count }) => {
       {loading ? (
         <><Loader2 className="w-4 h-4 animate-spin" /> 正在导出…</>
       ) : (
-        <><Download className="w-4 h-4" /> 导出 Excel（{count} 份已评分）</>
+        <><Download className="w-4 h-4" /> 导出 Excel（{count} 份）</>
       )}
     </button>
   )

@@ -29,7 +29,7 @@ async def run(job_name: str) -> None:
             assert len(rows) == 2
             assert (await session.call_tool("get_demo_analysis", {"session_id": "unowned"})).isError
             result = await call("start_demo_analysis", {
-                "job_name": job_name, "theme_id": "general",
+                "job_name": job_name,
                 "candidate_ids": [row["id"] for row in rows],
             })
             print(f"已提交 {result['total']} 份合成简历", flush=True)
