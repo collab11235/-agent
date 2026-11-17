@@ -23,6 +23,8 @@ from core.config import get_settings
 from core.logging_config import get_logger
 from core.model_settings import get_model_config
 from agents.match_summary import summarize_match
+from models.schemas import ScoreLines
+from server.history_view import outcome_status
 from agents.evidence import locate_quote, verified_quotes
 from agents.evidence_repair import repair_scores
 from models.schemas import EvaluationResult, JobDescriptionStructured, ResumeAssessment, ScoringSchema
@@ -183,7 +185,7 @@ async def evaluate_node(state: ResumeState) -> dict[str, Any]:
     rubric_json = rubric.model_dump_json()
     focus = {key: job[key] for key in ("interview_focus", "round_focus") if job.get(key)}
     job_json = json.dumps({key: value for key, value in job.items()
-                          if key not in {"interview_focus", "round_focus"}}, ensure_ascii=False, sort_keys=True)
+                          if key not in {"interview_focus", "round_focus", "score_lines"}}, ensure_ascii=False, sort_keys=True)
     focus_json = json.dumps(focus, ensure_ascii=False)
     job_hash = hashlib.sha256(f"{job_json}\n{rubric_json}\n{focus_json}".encode()).hexdigest()
     cache_key = _model_cache_key("evaluation", f"{text_hash}:{job_hash}")
@@ -259,8 +261,9 @@ async def evaluate_node(state: ResumeState) -> dict[str, Any]:
         score_map = {row.name: row.reason for row in scores}
         priority_dimensions = sorted(rubric.dimensions, key=lambda dim: -dim.max_points)[:3]
         match = summarize_match(rubric, scores, checks, job.get("review_requirements"))
-        filtered = match.verdict in {"gate_conflict", "low"}
-        needs_review = match.verdict == "needs_review"
+        status = outcome_status(match.verdict, match.evidence_score, ScoreLines.model_validate(job.get("score_lines") or {}))
+        filtered = status == "filtered"
+        needs_review = status == "priority_review"
         evaluation = EvaluationResult(
             fit_score=None if needs_review or filtered else match.evidence_score,
             explanation=[score_map[dim.name] for dim in priority_dimensions],

@@ -7,7 +7,8 @@ system_template: |
   Strict rules:
   - Extract ONLY information explicitly stated in the job description
   - Do NOT hallucinate, infer, or assume requirements not written in the JD
-  - Use null for any field not mentioned
+  - Use [] for missing skills, responsibilities, or keywords, and an empty object for missing weighting signals.
+  - Use null for optional scalar fields and education requirements that are not mentioned.
   - Normalize skill names consistently (e.g., "JS" -> "JavaScript", "ML" -> "Machine Learning")
   - Return ONLY valid JSON -- no markdown, no explanation, no extra text
   - Be deterministic: same input must always produce the same output
@@ -18,7 +19,7 @@ human_template: |
   Job Description:
   {job_description}
 
-  Return a JSON object with EXACTLY this structure (use null for missing fields):
+  Return a JSON object with EXACTLY this structure and follow the missing-field rules above:
   {{
     "role_title": "<exact job title as written>",
     "seniority_level": "<Junior|Mid-level|Senior|Lead|Principal|null>",

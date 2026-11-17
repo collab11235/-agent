@@ -1,12 +1,16 @@
 """Completed analysis batches, independent of temporary upload sessions."""
 from datetime import datetime, timezone
+from pathlib import Path
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
+from core.logging_config import get_logger
 from models.schemas import CandidateResult, SessionInfo
 from server.history_view import batch_group, history_candidates, outcome_counts
 from server.storage.configuration import connection
+
+logger = get_logger(__name__)
 
 
 class CandidateReviewConflict(Exception):
@@ -24,7 +28,21 @@ def _initialize(conn):
     )""")
 
 
-def save_batch(session: SessionInfo, candidates: list[CandidateResult], configuration: dict, elapsed: float):
+def _initialize_originals(conn):
+    if conn.execute("SELECT to_regclass('hopewise_original_resumes')").fetchone()[0]:
+        return
+    conn.execute("SELECT pg_advisory_xact_lock(618510235)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS hopewise_original_resumes (
+        batch_id uuid NOT NULL REFERENCES hopewise_analysis_history(id) ON DELETE CASCADE,
+        candidate_id uuid NOT NULL,
+        filename text NOT NULL,
+        pdf bytea NOT NULL,
+        PRIMARY KEY (batch_id, candidate_id)
+    )""")
+
+
+def save_batch(session: SessionInfo, candidates: list[CandidateResult], configuration: dict, elapsed: float,
+               original_pdfs: dict[str, str] | None = None):
     stats = {key: 0 for key in ("passed", "scored", "review", "filtered", "other")}
     for candidate in candidates:
         if candidate.stage == "done":
@@ -47,9 +65,36 @@ def save_batch(session: SessionInfo, candidates: list[CandidateResult], configur
     }
     with connection() as conn:
         _initialize(conn)
-        conn.execute("""INSERT INTO hopewise_analysis_history (id, created_at, details)
+        batch_id = UUID(session.session_id)
+        inserted = conn.execute("""INSERT INTO hopewise_analysis_history (id, created_at, details)
             VALUES (%s, %s, %s) ON CONFLICT (id) DO NOTHING""",
-                     (UUID(session.session_id), datetime.now(timezone.utc), Jsonb(payload)))
+                                (batch_id, datetime.now(timezone.utc), Jsonb(payload)))
+        if inserted.rowcount and original_pdfs:
+            _initialize_originals(conn)
+            for entry in payload["candidates"]:
+                candidate_id = entry["candidate_id"]
+                path = original_pdfs.get(candidate_id)
+                if not path:
+                    continue
+                try:
+                    content = Path(path).read_bytes()
+                except OSError:
+                    logger.warning("original_pdf_unavailable", candidate_id=candidate_id)
+                    continue
+                if not content.startswith(b"%PDF-"):
+                    continue
+                conn.execute("INSERT INTO hopewise_original_resumes VALUES (%s,%s,%s,%s)",
+                             (batch_id, UUID(candidate_id), entry["file_name"], content))
+                entry["has_original_pdf"] = True
+            conn.execute("UPDATE hopewise_analysis_history SET details=%s WHERE id=%s", (Jsonb(payload), batch_id))
+
+
+def get_original_pdf(batch_id: UUID, candidate_id: UUID) -> tuple[str, bytes] | None:
+    with connection() as conn:
+        if not conn.execute("SELECT to_regclass('hopewise_original_resumes')").fetchone()[0]:
+            return None
+        return conn.execute("SELECT filename, pdf FROM hopewise_original_resumes WHERE batch_id=%s AND candidate_id=%s",
+                            (batch_id, candidate_id)).fetchone()
 
 
 def _serialize(row):

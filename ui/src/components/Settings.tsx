@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { isAxiosError } from 'axios'
-import { api } from '../api/client'
+import { api, listSavedJobs } from '../api/client'
+import type { SavedJobSummary, ScoreLines } from '../types'
 
 type ModelSummary = { base_url: string; model: string; has_api_key: boolean }
 type Notice = { text: string; error?: boolean }
@@ -57,6 +58,7 @@ function ModelSettings({ readOnly }: { readOnly: boolean }) {
         setNotice({ text: '连接成功，模型已返回测试所需的 JSON。' })
       } else {
         const { data } = await api.put<ModelSummary>('/api/settings/model', draft)
+        window.dispatchEvent(new Event('hopewise:model-config-saved'))
         setStored(data)
         setBaseUrl(data.base_url)
         setModel(data.model)
@@ -254,11 +256,95 @@ function McpSettings({ readOnly }: { readOnly: boolean }) {
   )
 }
 
+function ScoreLineSettings({ readOnly }: { readOnly: boolean }) {
+  const [jobs, setJobs] = useState<SavedJobSummary[]>([])
+  const [job, setJob] = useState('')
+  const [excellent, setExcellent] = useState('')
+  const [mismatch, setMismatch] = useState('')
+  const [custom, setCustom] = useState(false)
+  const [busy, setBusy] = useState(true)
+  const [loaded, setLoaded] = useState(false)
+  const [notice, setNotice] = useState<Notice>()
+  const valid = Number.isInteger(Number(excellent)) && Number.isInteger(Number(mismatch)) &&
+    Number(mismatch) >= 1 && Number(excellent) <= 99 && Number(mismatch) < Number(excellent)
+
+  useEffect(() => {
+    if (readOnly) return
+    void listSavedJobs().then(setJobs).catch(() => setNotice({ text: '岗位列表暂不可用。', error: true }))
+  }, [readOnly])
+
+  function show(data: { lines: ScoreLines; custom: boolean }) {
+    setExcellent(String(data.lines.excellent_above))
+    setMismatch(String(data.lines.mismatch_below))
+    setCustom(data.custom)
+    setLoaded(true)
+  }
+
+  useEffect(() => {
+    if (readOnly) return
+    let active = true
+    setBusy(true)
+    setLoaded(false)
+    setNotice(undefined)
+    void api.get('/api/settings/score-lines', { params: { job } }).then(({ data }) => {
+      if (active) show(data)
+    }).catch(error => {
+      if (active) setNotice(errorNotice(error, '无法加载分数线。'))
+    }).finally(() => { if (active) setBusy(false) })
+    return () => { active = false }
+  }, [job, readOnly])
+
+  async function save(lines: ScoreLines | null) {
+    setBusy(true)
+    setNotice(undefined)
+    try {
+      const { data } = await api.put('/api/settings/score-lines', { lines }, { params: { job } })
+      show(data)
+      setNotice({ text: '已保存，后续分析将使用这套分数线。' })
+    } catch (error) {
+      setNotice(errorNotice(error, '分数线保存失败，请重试。'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (readOnly) return null
+  return <section className="work-card space-y-4" aria-labelledby="score-line-heading">
+    <div><h2 className="work-heading" id="score-line-heading">候选人分数线</h2>
+      <p className="work-muted">岗位可覆盖全局默认值。每次分析保存当时使用的分数线。</p></div>
+    <form className="space-y-3" onSubmit={event => {
+      event.preventDefault()
+      if (valid && loaded && !busy) void save({ excellent_above: Number(excellent), mismatch_below: Number(mismatch) })
+    }}>
+      <label className="block">应用范围
+        <select className="work-input mt-1 block w-full" disabled={busy} value={job} onChange={event => setJob(event.target.value)}>
+          <option value="">全局默认</option>{jobs.map(item => <option key={item.name}>{item.name}</option>)}
+        </select>
+      </label>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label>优秀线（高于此分）<input className="work-input mt-1 block w-full" type="number" required min={1} max={99}
+          value={excellent} disabled={busy || !loaded} onChange={event => setExcellent(event.target.value)} /></label>
+        <label>岗位不匹配线（低于此分）<input className="work-input mt-1 block w-full" type="number" required min={1} max={99}
+          value={mismatch} disabled={busy || !loaded} onChange={event => setMismatch(event.target.value)} /></label>
+      </div>
+      {loaded && <p className="work-muted">{valid ? `备选范围 ${mismatch}–${excellent} 分，含两端。` : '岗位不匹配线必须低于优秀线，两个值都须为 1–99 的整数。'}{job && !custom ? ' 当前沿用全局默认。' : ''}</p>}
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" className="work-button work-primary" disabled={busy || !loaded || !valid}>保存分数线</button>
+        {custom && <button type="button" className="work-button" disabled={busy} onClick={() => void save(null)}>
+          {job ? '恢复使用全局默认' : '恢复默认 80 / 60'}
+        </button>}
+      </div>
+    </form>
+    <Feedback notice={notice} />
+  </section>
+}
+
 export function Settings() {
   const readOnly = Boolean(import.meta.env.VITE_HOPEWISE_REMOTE_PREVIEW)
   return (
     <main className="work-page space-y-5">
       <h1 className="work-title">系统设置</h1>
+      <ScoreLineSettings readOnly={readOnly} />
       <ModelSettings readOnly={readOnly} />
       <McpSettings readOnly={readOnly} />
     </main>

@@ -1,4 +1,5 @@
-import type { CandidateReview, Citation, Evaluation, InterviewQuestion, RequirementCheck } from '../types'
+import type { CandidateOutcome, CandidateReview, Citation, Evaluation, InterviewQuestion, RequirementCheck } from '../types'
+import { outcomeLabels } from './HistoryCandidateTable'
 
 const requirementLabels: Record<RequirementCheck['status'], string> = {
   supported: '有简历证据', partial: '部分支持', missing: '未披露', conflict: '明确冲突',
@@ -153,8 +154,8 @@ function Questions({ personal, common, previewUrl, editor }: {
   </section>
 }
 
-export function CandidateBrief({ analysis, previewUrl, editor }: {
-  analysis: Evaluation; previewUrl?: string; editor?: ReviewEditor
+export function CandidateBrief({ analysis, outcome, previewUrl, editor }: {
+  analysis: Evaluation; outcome?: CandidateOutcome | null; previewUrl?: string; editor?: ReviewEditor
 }) {
   const report = analysis.report
   if (!report) return null
@@ -174,9 +175,8 @@ export function CandidateBrief({ analysis, previewUrl, editor }: {
   const customers = analysis.customer_checks || []
   const customerHits = customers.filter(check => check.status === 'supported').length
   const customerPending = customers.find(check => check.status !== 'supported')
-  const score = match?.evidence_score ?? analysis.fit_score
-  const verdict = match ? matchVerdictLabels[match.verdict] : score == null ? '待复核' :
-    score >= 80 ? '高度匹配' : score >= 60 ? '中度匹配' : '低度匹配'
+  const score = outcome?.current_score ?? match?.evidence_score ?? analysis.fit_score
+  const verdict = outcome ? outcomeLabels[outcome.status] : match ? matchVerdictLabels[match.verdict] : '简历分析'
   const firstQuestion = groupQuestions(report.questions, analysis.common_questions || [])[0]?.[0]?.question.question
   const observations = report.observations.length > 0 && <div className="grid gap-3 sm:grid-cols-2">{report.observations.map((item, index) => {
     const gap = isGap(item.label)
@@ -190,13 +190,13 @@ export function CandidateBrief({ analysis, previewUrl, editor }: {
   return <div className="space-y-4 text-sm">
     {match && <section className="grid gap-4 rounded-2xl bg-emerald-950 p-5 text-white sm:grid-cols-[minmax(0,1fr)_auto]">
       <div className="space-y-2">
-        <h3 className="text-xl font-semibold">{matchVerdictLabels[match.verdict]}</h3>
-        <p className="text-emerald-100">{match.reason}</p>
+        <h3 className="text-xl font-semibold">{verdict}</h3>
+        <p className="text-emerald-100">{outcome?.reason || match.reason}</p>
         <p className="text-xs text-emerald-100">按简历中可核对的证据计算，仅供人工筛选参考。</p>
       </div>
       <div className="rounded-xl bg-emerald-50 px-4 py-3 text-emerald-950 sm:text-right">
-        <p className="text-xs font-semibold">简历证据分</p>
-        <p className="text-3xl font-bold tabular-nums">{match.evidence_score}<span className="text-sm font-medium"> / 100</span></p>
+        <p className="text-xs font-semibold">{outcome?.confirmed_at ? '当前分' : '简历证据分'}</p>
+        <p className="text-3xl font-bold tabular-nums">{score}<span className="text-sm font-medium"> / 100</span></p>
         {match.covered_points != null && <p className="mt-1 text-xs">证据覆盖权重：{match.covered_points} / 100</p>}
       </div>
     </section>}

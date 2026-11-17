@@ -4,6 +4,7 @@ import re
 from datetime import datetime, timezone
 from io import BytesIO
 from typing import Literal
+from urllib.parse import quote
 from uuid import UUID
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -102,6 +103,7 @@ def candidate_index():
                 **{key: candidate.get(key) for key in (
                     "candidate_id", "name", "file_name", "outcome", "has_report", "resume_fingerprint",
                 )},
+                "has_original_pdf": bool(candidate.get("has_original_pdf")),
             })
     return {"candidates": entries}
 
@@ -114,6 +116,18 @@ def read_batch(key: UUID):
     row = {"id": str(key), **row}
     candidates = history_candidates(row)
     return {**row, **batch_group(row), "counts": outcome_counts(candidates), "candidates": candidates}
+
+
+@router.get("/{key}/candidates/{candidate_id}/original.pdf")
+def original_resume_pdf(key: UUID, candidate_id: UUID, download: bool = False):
+    original = _access(history.get_original_pdf, key, candidate_id)
+    if original is None:
+        raise HTTPException(404, "这条记录没有保存原始 PDF 简历。")
+    filename, content = original
+    filename = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    disposition = "attachment" if download else "inline"
+    headers = {**REPORT_HEADERS, "Content-Disposition": f"{disposition}; filename=resume.pdf; filename*=UTF-8''{quote(filename, safe='')}"}
+    return Response(content, media_type="application/pdf", headers=headers)
 
 
 @router.patch("/{key}", status_code=204)

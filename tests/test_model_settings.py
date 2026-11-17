@@ -47,6 +47,37 @@ def test_unknown_host_and_origin_cannot_change_model():
     assert client.put("/api/settings/model", json=payload, headers={"Origin": "https://outside.example"}).status_code == 403
 
 
+def test_header_model_status_checks_the_saved_configuration_and_reuses_fresh_result(monkeypatch):
+    from core.model_settings import ModelConfig
+    from server.routes import settings as routes
+
+    config = ModelConfig("https://example.invalid/v1", "working", "synthetic-key")
+    calls = []
+
+    async def probe(current):
+        calls.append(current.model)
+        if current.model == "failing":
+            raise ValueError("sensitive provider details")
+        if current.model == "retry" and calls.count("retry") == 1:
+            raise TimeoutError
+
+    monkeypatch.setattr(routes, "_model_status_cache", None)
+    monkeypatch.setattr(routes, "load_model_config", lambda: config)
+    monkeypatch.setattr(routes, "probe_model", probe)
+    endpoint = "/api/settings/model/status"
+    with TestClient(app, base_url="http://localhost") as client:
+        assert client.get(endpoint).json()["status"] == "ok"
+        assert client.get(endpoint).json()["status"] == "ok" and calls == ["working"]
+        config = ModelConfig(config.base_url, "failing", config.api_key)
+        unavailable = client.get(endpoint)
+        assert unavailable.json()["status"] == "error" and "sensitive" not in unavailable.text
+        config = ModelConfig(config.base_url, "retry", config.api_key)
+        assert client.get(endpoint).json()["status"] == "ok"
+        config = ModelConfig(config.base_url, "unconfigured", "your_xai_api_key_here")
+        assert client.get(endpoint).json()["status"] == "error"
+        assert calls == ["working", "failing", "failing", "retry", "retry"]
+
+
 def test_mcp_config_and_probe_use_the_same_trusted_connector(monkeypatch):
     from pathlib import Path
     from types import SimpleNamespace

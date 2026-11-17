@@ -10,6 +10,7 @@ import os
 from html import escape
 from pathlib import Path
 from uuid import UUID
+import psycopg
 
 import json as _json
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
@@ -28,6 +29,7 @@ from models.schemas import (
 from agents.analysis_theme import build_rubric
 from agents.match_summary import MATCH_LABELS
 from server.export.analysis import html_report, word_report
+from server.storage.configuration import score_line_settings
 from agents.jd_agent import parse_job_description
 from server.routes.jobs import lookup_job
 from agents.orchestrator import (
@@ -85,6 +87,8 @@ async def process_resumes(
         model_config = await run_in_threadpool(get_model_config)
     except ModelSettingsError as exc:
         raise HTTPException(503, str(exc)) from None
+    if not model_config.has_api_key:
+        raise HTTPException(422, "请先在设置中配置模型 API，然后再开始分析。")
     # ── Step 1: Parse JD (cached) ──────────────────────────────────────────────
     try:
         if saved_job_name:
@@ -132,6 +136,12 @@ async def process_resumes(
     round_focus = round_focus.strip()
     jd_dict["interview_focus"] = focus
     jd_dict["round_focus"] = round_focus
+    job_name = saved_job_name or jd_structured.role_title
+    try:
+        lines, _ = await run_in_threadpool(score_line_settings, job_name)
+    except psycopg.Error:
+        raise HTTPException(503, "岗位分数线暂不可用，请重试。") from None
+    jd_dict["score_lines"] = lines.model_dump()
 
     # ── Validate & stream files to disk ───────────────────────────────────────
     os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
@@ -185,14 +195,15 @@ async def process_resumes(
                 scoring_schema_dict,
                 force_reanalysis=force_reanalysis,
                 configuration_snapshot={
-                    "job_name": saved_job_name or jd_structured.role_title,
+                    "job_name": job_name,
                     "job_description": jd_text,
                     "job": jd_dict,
                     "interview_focus": focus,
                     "round_focus": round_focus,
                     "hard_gates": hard_gates,
                     "scoring_schema": scoring_schema_dict,
-                    "decision_policy": "confirmed-gates-core-review-v2",
+                    "score_lines": jd_dict["score_lines"],
+                    "decision_policy": "custom-score-lines-v3",
                 },
             )
         )
@@ -321,8 +332,9 @@ async def get_resume_preview(session_id: str, candidate_id: str):
     return FileResponse(
         path=file_path,
         media_type="application/pdf",
+        filename=preview["file_name"],
+        content_disposition_type="inline",
         headers={
-            "Content-Disposition": f'inline; filename="{preview["file_name"]}"',
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
         },

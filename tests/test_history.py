@@ -9,14 +9,56 @@ import pytest
 from docx import Document
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from reportlab.pdfgen.canvas import Canvas
 
 from agents import resume_agent
 from agents.interview_reassessment import interview_draft
 from core.config import get_settings
 from models.interview import InterviewExchange, InterviewModelOutput
 from models.schemas import DimensionScore, EvaluationResult, ScoringDimension
+from server.history_view import current_outcome
 from server.routes.history import router
+from server.routes.settings import router as settings_router
+from server.storage import configuration
 from server.storage import history
+
+
+@pytest.mark.parametrize(("score", "verdict", "lines", "status"), [
+    (81, "strong", None, "advance"),
+    (80, "needs_review", None, "backup"),
+    (60, "needs_review", None, "backup"),
+    (59, "needs_review", None, "filtered"),
+    (86, "gate_conflict", None, "filtered"),
+    (85, "needs_review", {"excellent_above": 84, "mismatch_below": 65}, "priority_review"),
+    (64, "moderate", {"excellent_above": 84, "mismatch_below": 65}, "filtered"),
+    (None, None, None, "other"),
+])
+def test_outcome_uses_the_batch_score_lines(score, verdict, lines, status):
+    candidate = {"score": score, "analysis": {"match_summary": {"evidence_score": score, "verdict": verdict}}}
+    assert current_outcome(candidate, score_lines=lines).status == status
+
+
+def test_score_line_settings_support_defaults_job_overrides_and_reset(monkeypatch):
+    stored = {}
+    monkeypatch.setattr(get_settings(), "DATABASE_URL", "postgresql://unused")
+    monkeypatch.setattr(configuration, "load_all", lambda category: stored)
+    monkeypatch.setattr(configuration, "write", lambda category, key, value: stored.__setitem__(key, value))
+    app = FastAPI()
+    app.include_router(settings_router)
+    url = "/api/settings/score-lines"
+    with TestClient(app, base_url="http://localhost") as client:
+        defaults = {"excellent_above": 80, "mismatch_below": 60}
+        updated = {"excellent_above": 85, "mismatch_below": 65}
+        custom = {"excellent_above": 90, "mismatch_below": 75}
+        job = {"job": "AI 工作流开发工程师"}
+        assert client.get(url).json() == {"lines": defaults, "custom": False}
+        assert client.put(url, json={"lines": updated}).json() == {"lines": updated, "custom": True}
+        assert client.get(url, params=job).json() == {"lines": updated, "custom": False}
+        assert client.put(url, params=job, json={"lines": custom}).json() == {"lines": custom, "custom": True}
+        invalid = {"excellent_above": 70, "mismatch_below": 80}
+        assert client.put(url, params=job, json={"lines": invalid}).status_code == 422
+        assert client.get(url, params=job).json()["lines"] == custom
+        assert client.put(url, params=job, json={"lines": None}).json() == {"lines": updated, "custom": False}
 
 
 def test_history_reports_download_saved_selection(monkeypatch):
@@ -84,6 +126,29 @@ def test_history_reports_download_saved_selection(monkeypatch):
         assert client.post(f"{url}/reports", json={"candidate_ids": [], "formats": ["docx"]}).status_code == 422
 
 
+def test_history_original_pdf_preview_and_download(monkeypatch):
+    batch_id, candidate_id = uuid4(), uuid4()
+    content = b"%PDF-1.7\nsynthetic test bytes"
+    monkeypatch.setattr(get_settings(), "DATABASE_URL", "postgresql://unused")
+    monkeypatch.setattr(history, "get_original_pdf", lambda key, candidate: (
+        ("模拟简历.pdf", content) if (key, candidate) == (batch_id, candidate_id) else None
+    ), raising=False)
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as client:
+        original = f"/api/history/{batch_id}/candidates/{candidate_id}/original.pdf"
+        preview = client.get(original)
+        download = client.get(original, params={"download": True})
+        assert preview.status_code == download.status_code == 200
+        assert preview.content == download.content == content
+        assert preview.headers["content-type"] == "application/pdf"
+        assert preview.headers["content-disposition"].startswith("inline;")
+        assert download.headers["content-disposition"].startswith("attachment;")
+        assert "filename*=UTF-8''%E6%A8%A1" in download.headers["content-disposition"]
+        assert preview.headers["cache-control"] == "no-store"
+        assert client.get(f"/api/history/{batch_id}/candidates/{uuid4()}/original.pdf").status_code == 404
+
+
 def test_history_index_and_export_follow_confirmed_scores(monkeypatch):
     dimension = {"name": "delivery", "label": "Delivery", "description": "Delivery", "max_points": 100}
     config = {"job_name": "Engineer", "job_description": "Build workflows",
@@ -115,7 +180,8 @@ def test_history_index_and_export_follow_confirmed_scores(monkeypatch):
 
     first = batch([promoted, low, missing, priority], {promoted["candidate_id"]: draft(76, 84)}, config)
     second = batch([demoted], {demoted["candidate_id"]: draft(86, 72)},
-                   {**config, "job_description": "Build\r\nworkflows", "decision_policy": "version-2"})
+                   {**config, "job_description": "Build\r\nworkflows",
+                    "score_lines": {"excellent_above": 85, "mismatch_below": 73}})
     batches = {row["id"]: row for row in (first, second)}
 
     def save_review(key, candidate_id, revision, values):
@@ -140,7 +206,7 @@ def test_history_index_and_export_follow_confirmed_scores(monkeypatch):
         assert before[promoted["candidate_id"]]["jd_version"] == before[demoted["candidate_id"]]["jd_version"]
         assert before[promoted["candidate_id"]]["rubric_version"] != before[demoted["candidate_id"]]["rubric_version"]
         assert [before[row["candidate_id"]]["outcome"]["status"] for row in (low, missing, priority)] == [
-            "filtered", "information_needed", "priority_review",
+            "filtered", "filtered", "priority_review",
         ]
         selections = []
         for group, candidate_row, expected in ((first, promoted, 84), (second, demoted, 72)):
@@ -155,6 +221,8 @@ def test_history_index_and_export_follow_confirmed_scores(monkeypatch):
         assert [after[row["candidate_id"]]["outcome"]["current_score"] for row in (promoted, demoted)] == [84, 72]
         assert after[promoted["candidate_id"]]["outcome"]["initial_score"] == 76
         assert after[promoted["candidate_id"]]["outcome"]["confirmed_at"]
+        assert after[promoted["candidate_id"]]["outcome"]["status"] == "advance"
+        assert after[demoted["candidate_id"]]["outcome"]["status"] == "filtered"
         assert client.get("/api/history").json()["stats"]["high"] == 2
         assert client.get(f"/api/history/{second['id']}").json()["counts"]["high"] == 0
 
@@ -203,6 +271,7 @@ def test_completed_batch_survives_session_cleanup(tmp_path, monkeypatch):
     settings = get_settings()
     monkeypatch.setattr(settings, "DATABASE_URL", os.environ["HOPEWISE_TEST_DATABASE_URL"])
     monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+    monkeypatch.setattr(settings, "XAI_API_KEY", "synthetic-key")
     monkeypatch.setattr(resume_agent, "_eval_cache", {})
     monkeypatch.setattr(resume_agent, "_get_eval_chain", lambda: "evaluate")
 
@@ -218,16 +287,16 @@ def test_completed_batch_survives_session_cleanup(tmp_path, monkeypatch):
     schema = {"dimensions": [{"name": "python", "label": "Python", "description": jd, "max_points": 100}]}
     profile = {"name": name, "jd_text": jd, "structured": {"role_title": name}, "scoring_schema": schema}
     buffer = io.BytesIO()
-    document = Document()
-    document.add_paragraph("Sample Candidate. Built Python reports.")
-    document.save(buffer)
+    document = Canvas(buffer)
+    document.drawString(32, 760, "Sample Candidate. Built Python reports.")
+    document.save()
     sid = None
     with TestClient(app) as client:
         assert client.post("/api/jobs/saved", json=profile).status_code == 200
         try:
             result = client.post("/api/resumes/process", data={
                 "jd_text": jd, "saved_job_name": name, "analysis_theme_json": json.dumps({"preset": "general"}),
-            }, files={"files": ("sample.docx", buffer.getvalue())})
+            }, files={"files": ("示例简历.pdf", buffer.getvalue(), "application/pdf")})
             assert result.status_code == 200, result.text
             sid = result.json()["session_id"]
             deadline = time.monotonic() + 10
@@ -240,6 +309,9 @@ def test_completed_batch_survives_session_cleanup(tmp_path, monkeypatch):
                 pytest.fail("Batch did not complete")
 
             assert live["history_saved"] is True
+            pid = live["results"][0]["candidate_id"]
+            live_pdf = client.get(f"/api/resumes/preview-file/{sid}/{pid}")
+            assert live_pdf.status_code == 200 and live_pdf.content == buffer.getvalue()
             assert client.delete(f"/api/resumes/session/{sid}").status_code == 200
             assert client.get(f"/api/resumes/results/{sid}").status_code == 404
             list_result = client.get("/api/history").json()
@@ -256,6 +328,12 @@ def test_completed_batch_survives_session_cleanup(tmp_path, monkeypatch):
                 {**schema["dimensions"][0], "anchors": []},
             ]
             assert candidate["score"] == 88 and "email" not in candidate
+            assert candidate["has_original_pdf"] is True
+            index = client.get("/api/history/candidate-index").json()["candidates"]
+            assert next(row for row in index if row["candidate_id"] == pid)["has_original_pdf"] is True
+            original_pdf = f"/api/history/{sid}/candidates/{pid}/original.pdf"
+            assert client.get(original_pdf).content == buffer.getvalue()
+            assert client.get(original_pdf, params={"download": True}).content == buffer.getvalue()
             review_url = f"/api/history/{sid}/candidates/{candidate['candidate_id']}/review"
             review = {"revision": 0, "note": "待补充上次发布记录", "questions": {
                 "common-0": {"status": "verified", "note": "候选人说清了回滚职责"},
@@ -306,6 +384,7 @@ def test_completed_batch_survives_session_cleanup(tmp_path, monkeypatch):
 
             assert client.delete(f"/api/history/{sid}").status_code == 204
             assert client.get(report_url + ".html").status_code == 404
+            assert client.get(original_pdf).status_code == 404
         finally:
             if sid:
                 client.delete(f"/api/history/{sid}")

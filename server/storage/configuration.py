@@ -5,6 +5,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from core.config import get_settings
+from models.schemas import ScoreLines
 
 
 @contextmanager
@@ -49,3 +50,9 @@ def write(category: str, key: str, payload: dict | None, *, create: bool = False
                 (category, key, Jsonb(payload)),
             )
         return result.rowcount == 1
+
+
+def score_line_settings(job: str = "") -> tuple[ScoreLines, bool]:
+    rows = load_all("score_lines") if get_settings().DATABASE_URL else {}
+    saved = rows.get(job)
+    return ScoreLines.model_validate(saved or rows.get("") or {}), saved is not None

@@ -4,17 +4,25 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from time import monotonic
+from typing import Annotated
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from openai import APIStatusError
+import psycopg
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from openai import APIConnectionError, APIStatusError
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
 from agents.llm_client import probe_model
+from core.config import get_settings
 from core.model_settings import ModelConfig, ModelSettingsError, load_model_config, store_model_config
+from models.schemas import ScoreLines
+from server.storage import configuration
 
 _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 _PROJECT = Path(__file__).resolve().parents[2]
+_model_status_lock = asyncio.Lock()
+_model_status_cache: tuple[str, float, dict[str, str]] | None = None
 
 
 def local_only(request: Request, response: Response) -> None:
@@ -33,6 +41,35 @@ def local_only(request: Request, response: Response) -> None:
 
 
 router = APIRouter(prefix="/api/settings", tags=["settings"], dependencies=[Depends(local_only)])
+
+
+class ScoreLineSettings(BaseModel):
+    lines: ScoreLines
+    custom: bool
+
+
+class ScoreLineUpdate(BaseModel):
+    lines: ScoreLines | None
+
+
+@router.get("/score-lines", response_model=ScoreLineSettings)
+def get_score_lines(job: Annotated[str, Query(max_length=150)] = ""):
+    try:
+        lines, custom = configuration.score_line_settings(job)
+    except psycopg.Error:
+        raise HTTPException(503, "分数线设置暂不可用。") from None
+    return ScoreLineSettings(lines=lines, custom=custom)
+
+
+@router.put("/score-lines", response_model=ScoreLineSettings)
+def save_score_lines(update: ScoreLineUpdate, job: Annotated[str, Query(max_length=150)] = ""):
+    if not get_settings().DATABASE_URL:
+        raise HTTPException(503, "保存分数线需要本机数据库。")
+    try:
+        configuration.write("score_lines", job, update.lines.model_dump() if update.lines else None)
+    except psycopg.Error:
+        raise HTTPException(503, "分数线保存失败，请重试。") from None
+    return get_score_lines(job)
 
 
 class ModelDraft(BaseModel):
@@ -98,6 +135,38 @@ def _candidate(draft: ModelDraft) -> ModelConfig:
 @router.get("/model")
 def get_model() -> ModelSummary:
     return _summary(_stored_model())
+
+
+@router.get("/model/status")
+async def model_status():
+    global _model_status_cache
+    async with _model_status_lock:
+        try:
+            config = load_model_config()
+        except ModelSettingsError:
+            return {"status": "error", "detail": "无法读取模型配置，请检查设置。"}
+        if not config.has_api_key:
+            return {"status": "error", "detail": "请先在设置里配置模型 API。"}
+        if _model_status_cache and _model_status_cache[0] == config.cache_key and _model_status_cache[1] > monotonic():
+            return _model_status_cache[2]
+        result = {"status": "error", "detail": "模型检测失败，请检查地址、模型名称或调用额度。"}
+        for attempt in range(2):
+            try:
+                async with asyncio.timeout(12):
+                    await probe_model(config)
+                result = {"status": "ok", "detail": "模型已通过实际请求检测。"}
+                break
+            except APIStatusError as error:
+                if error.status_code < 500 and error.status_code != 429:
+                    break
+            except (APIConnectionError, TimeoutError, ValueError):
+                pass
+            except Exception:
+                break
+            if attempt == 0:
+                await asyncio.sleep(0.35)
+        _model_status_cache = (config.cache_key, monotonic() + (180 if result["status"] == "ok" else 30), result)
+        return result
 
 
 @router.put("/model")

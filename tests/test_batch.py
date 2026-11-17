@@ -35,8 +35,20 @@ def pdf_file(text):
     return stream.getvalue()
 
 
+def test_batch_requires_a_configured_model_before_saving_uploads(tmp_path, monkeypatch):
+    monkeypatch.setattr(resumes.settings, "CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setattr(resumes.settings, "UPLOAD_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setattr(resumes.settings, "XAI_API_KEY", "your_xai_api_key_here")
+    response = TestClient(app).post("/api/resumes/process", data={"jd_text": "Sample job"},
+                                    files={"files": ("sample.docx", docx_file("Sample candidate"))})
+    assert response.status_code == 422
+    assert "配置模型 API" in response.json()["detail"]
+    assert not (tmp_path / "uploads").exists()
+
+
 def test_model_permission_failure_stops_queued_resumes(tmp_path, monkeypatch):
     monkeypatch.setattr(resumes.settings, "UPLOAD_DIR", str(tmp_path))
+    monkeypatch.setattr(resumes.settings, "XAI_API_KEY", "synthetic-key")
     monkeypatch.setattr(orchestrator, "_worker_limit", asyncio.Semaphore(1))
     monkeypatch.setattr(resume_agent, "_get_eval_chain", lambda: None)
     calls = []
@@ -72,6 +84,7 @@ def test_model_permission_failure_stops_queued_resumes(tmp_path, monkeypatch):
 
 def test_batch_ranking_and_exports(tmp_path, monkeypatch):
     monkeypatch.setattr(resumes.settings, "UPLOAD_DIR", str(tmp_path))
+    monkeypatch.setattr(resumes.settings, "XAI_API_KEY", "synthetic-key")
     monkeypatch.setattr(resume_agent, "_eval_cache", {})
     monkeypatch.setattr(resume_agent, "_get_eval_chain", lambda: "evaluate")
     base = ScoringSchema(dimensions=[

@@ -1,10 +1,78 @@
 import { FileText } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { api } from '../api/client'
+
+type Health = { status: 'ok' | 'error' | 'checking'; detail: string }
+const checking: Health = { status: 'checking', detail: '正在检测。' }
+
+function StatusBadge({ title, health }: { title: string; health: Health }) {
+  const colors = {
+    ok: 'border-emerald-400/30 bg-emerald-400/10 text-emerald-100',
+    error: 'border-red-400/40 bg-red-400/10 text-red-100',
+    checking: 'border-slate-500 bg-slate-800 text-slate-200',
+  }
+  return <span title={health.detail} className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-medium ${colors[health.status]}`}>
+    <span aria-hidden="true" className={`size-1.5 rounded-full ${health.status === 'ok' ? 'bg-emerald-300' : health.status === 'error' ? 'bg-red-300' : 'bg-slate-400'}`} />
+    {title} {health.status === 'ok' ? '正常' : health.status === 'error' ? '异常' : '检测中'}
+    <span className="sr-only">{health.detail}</span>
+  </span>
+}
+
+function HeaderStatus() {
+  const [system, setSystem] = useState(checking)
+  const [model, setModel] = useState(checking)
+  const [configurationRevision, setConfigurationRevision] = useState(0)
+
+  useEffect(() => {
+    const refresh = () => { setModel(checking); setConfigurationRevision(value => value + 1) }
+    window.addEventListener('hopewise:model-config-saved', refresh)
+    return () => window.removeEventListener('hopewise:model-config-saved', refresh)
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    async function poll() {
+      try {
+        const { data } = await api.get<Health>('/api/status', { signal: controller.signal, timeout: 6000 })
+        if (!controller.signal.aborted) setSystem(data)
+      } catch {
+        if (!controller.signal.aborted) setSystem({ status: 'error', detail: '系统服务暂不可访问。' })
+      }
+    }
+    void poll()
+    const timer = window.setInterval(poll, 15000)
+    return () => { controller.abort(); window.clearInterval(timer) }
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    async function poll() {
+      try {
+        const { data } = await api.get<Health>('/api/settings/model/status', { signal: controller.signal, timeout: 30000 })
+        if (!controller.signal.aborted) setModel(data)
+      } catch {
+        if (!controller.signal.aborted) setModel({ status: 'error', detail: '暂时无法检测模型，请检查系统连接。' })
+      }
+    }
+    void poll()
+    const timer = window.setInterval(poll, 45000)
+    return () => { controller.abort(); window.clearInterval(timer) }
+  }, [configurationRevision])
+
+  return <div aria-live="polite" aria-label="运行状态" className="flex flex-wrap items-center gap-2 sm:ml-auto">
+    <StatusBadge title="系统运行" health={system} />
+    <StatusBadge title="模型连接" health={model} />
+  </div>
+}
 
 export function Header() {
   return <header className="bg-slate-900 text-white">
-    <div className="mx-auto max-w-6xl px-4 sm:px-6 h-[68px] flex items-center gap-3">
-      <span className="rounded-lg bg-blue-600 p-2"><FileText aria-hidden="true" size={19} /></span>
-      <span className="text-lg font-semibold">简历分析 Agent</span>
+    <div className="mx-auto max-w-6xl px-4 py-3 sm:px-6 sm:min-h-[68px] flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="flex items-center gap-3">
+        <span className="rounded-lg bg-blue-600 p-2"><FileText aria-hidden="true" size={19} /></span>
+        <span className="text-lg font-semibold">简历分析 Agent</span>
+      </div>
+      <HeaderStatus />
     </div>
   </header>
 }

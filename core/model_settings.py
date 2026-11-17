@@ -26,7 +26,7 @@ class ModelConfig:
 
     @property
     def has_api_key(self) -> bool:
-        return bool(self.api_key and self.api_key != "changeme")
+        return bool(self.api_key and self.api_key not in {"changeme", "your_xai_api_key_here"})
 
 
 class ModelSettingsError(RuntimeError):

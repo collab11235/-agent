@@ -2,12 +2,40 @@ import asyncio
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from langchain_core.prompts import ChatPromptTemplate
 
-from agents import scoring_schema_agent
+from agents import jd_agent, scoring_schema_agent
+from agents.llm_client import load_prompt
 from agents.scoring_schema_agent import _validated_schema
 from core.model_settings import ModelConfig
 from models.schemas import JobDescriptionStructured
 from server.routes import jobs
+
+
+def test_jd_prompt_only_requires_the_description():
+    template = load_prompt("jd_parsing")
+    prompt = ChatPromptTemplate.from_messages([("system", template["system_template"]), ("human", template["human_template"])])
+    assert prompt.input_variables == ["job_description"]
+    assert len(prompt.format_messages(job_description="示例岗位")) == 2
+
+
+def test_jd_model_empty_collections_are_normalized_without_inventing_requirements(monkeypatch):
+    async def invoke(_chain, _inputs):
+        return {"role_title": "示例运维工程师", "required_skills": ["Linux"], "preferred_skills": None,
+                "responsibilities": None, "keywords": None, "weighting_signals": None}
+
+    async def rubric(structured, _jd_id):
+        return _validated_schema({}, structured)
+
+    monkeypatch.setattr(jd_agent, "_cache", {})
+    monkeypatch.setattr(jd_agent, "_get_jd_chain", lambda: None)
+    monkeypatch.setattr(jd_agent, "invoke_with_retry", invoke)
+    monkeypatch.setattr(jd_agent, "generate_scoring_schema", rubric)
+    _, structured, schema = asyncio.run(jd_agent.parse_job_description("岗位：示例运维工程师。"))
+    assert structured.required_skills == ["Linux"]
+    assert structured.preferred_skills == structured.responsibilities == structured.keywords == []
+    assert structured.weighting_signals == {}
+    assert sum(row.max_points for row in schema.dimensions) == 100
 
 
 def test_invalid_generated_weights_are_normalized():

@@ -4,7 +4,7 @@ import type { CandidateProgress, MatchVerdict, OutcomeStatus } from '../types'
 import { getAnalysisReportUrl, getResumePreviewUrl } from '../api/client'
 import { CandidateBrief, matchVerdictLabels } from './CandidateBrief'
 import { CandidateReviewDialog } from './CandidateReviewDialog'
-import { outcomeLabels } from './HistoryCandidateIndex'
+import { outcomeLabels } from './HistoryCandidateTable'
 
 interface Props {
   candidates: CandidateProgress[]
@@ -15,12 +15,12 @@ interface Props {
 type SortKey = 'score' | 'name'
 type SortDir = 'asc' | 'desc'
 
-function ScoreBadge({ score }: { score?: number }) {
+function ScoreBadge({ score, status }: { score?: number; status?: OutcomeStatus }) {
   if (score === undefined || score === null) return <span className="text-gray-400 text-sm">—</span>
   const bg =
-    score >= 80 ? 'bg-emerald-500' :
-    score >= 60 ? 'bg-amber-500' :
-    score >= 40 ? 'bg-orange-500' : 'bg-red-500'
+    status === 'advance' ? 'bg-emerald-500' :
+    status === 'priority_review' || status === 'backup' ? 'bg-amber-600' :
+    status === 'filtered' ? 'bg-red-600' : 'bg-slate-500'
   return (
     <span className={`score-badge ${bg}`}>{score}</span>
   )
@@ -238,7 +238,7 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, historySa
                       <div className="text-gray-400 text-xs">{c.phone || '—'}</div>
                     </td>
                     <td className="px-4 py-3 text-center">
-                      <ScoreBadge score={c.analysis?.match_summary?.evidence_score ?? c.score} />
+                      <ScoreBadge score={c.outcome?.current_score ?? c.analysis?.match_summary?.evidence_score ?? c.score} status={c.outcome?.status} />
                       {!c.analysis?.match_summary && c.score != null && <span className="mt-1 block text-xs text-slate-500">旧版评分</span>}
                     </td>
                     <td className="px-4 py-3">
@@ -292,7 +292,7 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, historySa
                           )}
                           {c.analysis?.report && (
                             <div className="sm:col-span-2 rounded-lg bg-white border border-gray-200 p-4">
-                              <CandidateBrief analysis={c.analysis} previewUrl={c.previewAvailable ? getResumePreviewUrl(sessionId, c.candidateId) : undefined} />
+                              <CandidateBrief analysis={c.analysis} outcome={c.outcome} previewUrl={c.previewAvailable ? getResumePreviewUrl(sessionId, c.candidateId) : undefined} />
                               <div className="mt-4 flex flex-wrap gap-2">
                                 {historySaved && <button type="button" className="work-button work-primary"
                                   onClick={() => setReviewingId(c.candidateId)}>信息补充</button>}

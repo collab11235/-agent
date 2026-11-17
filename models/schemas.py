@@ -1,6 +1,6 @@
 from __future__ import annotations
 from typing import Any, Literal, Optional
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 # ─── Job Description Schema ────────────────────────────────────────────────────
@@ -231,11 +231,22 @@ class EvaluationResult(BaseModel):
         return any(check.status != "supported" for check in self.required_checks)
 
 
+class ScoreLines(BaseModel):
+    excellent_above: int = Field(default=80, ge=1, le=99, strict=True)
+    mismatch_below: int = Field(default=60, ge=1, le=99, strict=True)
+
+    @model_validator(mode="after")
+    def check_order(self):
+        if self.mismatch_below >= self.excellent_above:
+            raise ValueError("岗位不匹配线必须低于优秀线。")
+        return self
+
+
 class CandidateOutcome(BaseModel):
     initial_score: int | None = None
     current_score: int | None = None
     confirmed_at: str | None = None
-    status: Literal["advance", "priority_review", "information_needed", "filtered", "other"]
+    status: Literal["advance", "priority_review", "backup", "filtered", "other", "information_needed"]
     reason: str = ""
 
 

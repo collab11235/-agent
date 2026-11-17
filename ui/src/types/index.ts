@@ -76,7 +76,8 @@ export interface Evaluation {
 }
 
 export type MatchVerdict = 'gate_conflict' | 'needs_review' | 'strong' | 'moderate' | 'low'
-export type OutcomeStatus = 'advance' | 'priority_review' | 'information_needed' | 'filtered' | 'other'
+export type OutcomeStatus = 'advance' | 'priority_review' | 'backup' | 'filtered' | 'other'
+export interface ScoreLines { excellent_above: number; mismatch_below: number }
 export interface CandidateOutcome {
   initial_score: number | null
   current_score: number | null
@@ -167,6 +168,7 @@ export interface WSResultMsg {
   result: {
     candidate_id: string
     outcome?: CandidateOutcome | null
+    has_original_pdf?: boolean
     file_name: string
     name?: string
     email?: string
@@ -255,6 +257,7 @@ export interface HistoryJobVersion {
   jd_version: string
   jd_known: boolean
   rubric_version: string
+  score_lines: ScoreLines
 }
 export interface HistoryCandidate extends HistoryJobVersion {
   batch_id: string
@@ -264,6 +267,7 @@ export interface HistoryCandidate extends HistoryJobVersion {
   file_name: string
   name: string | null
   has_report: boolean
+  has_original_pdf: boolean
   resume_fingerprint: string | null
   outcome: CandidateOutcome
 }

@@ -54,9 +54,45 @@
   .work-table { @apply w-full min-w-[30rem] text-left text-sm; }
   .work-table th { @apply bg-slate-50 text-slate-600; }
   .work-table th, .work-table td { @apply border-b border-slate-200 px-3 py-2.5 align-top; }
-  .history-ring { @apply grid place-items-center rounded-full relative w-32 h-32 text-center; }
-  .history-ring::before { content: ""; @apply absolute inset-4 bg-white rounded-full; }
-  .history-ring > span { @apply relative text-slate-800 text-sm; }
+  .history-results { @apply rounded-xl border border-slate-200; }
+  .history-table { @apply w-full table-fixed text-left text-sm; }
+  .history-table th { @apply bg-slate-50 px-3 py-3 text-xs font-semibold text-slate-600; }
+  .history-table th:first-child { @apply rounded-tl-xl; }
+  .history-table th:last-child { @apply rounded-tr-xl; }
+  .history-table td { @apply border-t border-slate-100 px-3 py-4 align-top; }
+  .history-table tbody tr { @apply hover:bg-slate-50/60; }
+  .history-pick { @apply w-10 text-center; }
+  .history-person { @apply w-[17%]; }
+  .history-score { @apply w-28; }
+  .history-batch { @apply w-[19%]; }
+  .history-actions { @apply w-56; }
+  .history-action { @apply inline-flex min-h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100; }
+  .history-action-primary { @apply border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100; }
+  .batch-result-link { @apply inline-flex min-h-7 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ring-inset disabled:opacity-50; }
+  .batch-record-table td { @apply align-middle; }
+  @media (max-width: 1023px) {
+    .history-results { @apply rounded-none border-0; }
+    .history-table, .history-table tbody { @apply block; }
+    .history-table thead { @apply sr-only; }
+    .history-table tbody { @apply space-y-3; }
+    .history-table tbody tr { @apply grid grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-3 gap-y-3 rounded-xl border border-slate-200 px-4 py-3.5; }
+    .history-table td { @apply min-w-0 w-auto border-0 p-0; }
+    .history-table .history-pick { @apply col-start-1 pt-0.5 text-left; }
+    .history-table .history-person { @apply col-start-2; }
+    .history-table .history-score { @apply col-start-3 text-right; }
+    .history-table .history-status, .history-table .history-batch, .history-table .history-actions { @apply col-span-3; }
+    .history-table .history-batch { @apply border-t border-slate-100 pt-2.5; }
+    .history-table .history-actions { @apply border-t border-slate-100 pt-3; }
+    .history-table .history-actions > div { @apply gap-2; }
+    .history-table .history-action { @apply min-h-10 px-3; }
+    .history-table .history-actions:empty { @apply hidden; }
+    .batch-record-table tbody tr { @apply grid-cols-[minmax(0,1fr)_auto] items-center; }
+    .batch-record-table .batch-record-name { @apply col-start-1 row-start-1; }
+    .batch-record-table .batch-record-state { @apply col-start-2 row-start-1 justify-self-end self-start; }
+    .batch-record-table .batch-record-count { @apply col-span-2 row-start-2 border-y border-slate-100 py-3; }
+    .batch-record-table .batch-record-elapsed { @apply col-start-1 row-start-3; }
+    .batch-record-table .batch-record-actions { @apply col-start-2 row-start-3 justify-self-end; }
+  }
   .work-dialog { @apply fixed inset-0 m-auto max-h-[92vh] w-[calc(100%-1rem)] max-w-4xl rounded-xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl; }
   .work-dialog[open] { @apply flex flex-col; }
   .work-dialog.work-dialog-wide { @apply max-w-6xl max-h-[95vh]; }

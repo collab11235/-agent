@@ -187,6 +187,7 @@ def html_report(candidate: CandidateResult, theme: str, role: str = "", preview_
     )
     checks_html = _report_appendix("岗位必备项", required_html + checks) if checks or required else ""
     if current and current.current_score is not None:
+        tone = {"advance": "high", "filtered": "low"}.get(current.status, "medium")
         current_label = "当前分" if current.confirmed_at else "简历证据分"
         rating_html = (f'<span>{LABELS[current.status]}</span><strong>{current.current_score}<small> / 100</small></strong>'
                        f'<span>{current_label}</span>')
@@ -241,10 +242,10 @@ def html_report(candidate: CandidateResult, theme: str, role: str = "", preview_
         grid = "".join(f'<div><dt>{escape(label)}</dt><dd>{escape(value)}</dd></div>' for label, value in fields)
         outcome = f'<p class="project-outcome"><strong>交付成果</strong>　{escape(project.outcome)}</p>' if project.outcome else ""
         pending = project.evidence_status == "unverified"
-        tone = "gap" if pending else project.relation
+        project_tone = "gap" if pending else project.relation
         label = "匹配待核实" if pending else PROJECT_LABELS[project.relation]
-        project_rows.append(f'<article class="detail project project-card-{tone}"><h3>{escape(project.title)} '
-                            f'<span class="badge project-{tone}">{label}</span></h3>'
+        project_rows.append(f'<article class="detail project project-card-{project_tone}"><h3>{escape(project.title)} '
+                            f'<span class="badge project-{project_tone}">{label}</span></h3>'
                             f'<dl class="project-grid">{grid}</dl>{outcome}{_source_details(project, preview_url)}</article>')
     projects_html = (f'<section><h2>过往项目与岗位对照</h2>{"".join(project_rows) or f"<p>{NO_PROJECT}</p>"}</section>'
                      if match or project_rows else "")
@@ -380,7 +381,7 @@ def word_report(candidate: CandidateResult, theme: str, role: str = "") -> bytes
     current = candidate.outcome
     if current and current.current_score is not None:
         label = "当前分" if current.confirmed_at else "简历证据分"
-        rating = f"{LABELS[current.status]} · {label} {current.current_score} / 100 · {match_level(current.current_score)[0]}"
+        rating = f"{LABELS[current.status]} · {label} {current.current_score} / 100"
     doc.add_heading(_xml_text(candidate.name or candidate.file_name), 1)
     if match:
         if role or theme:

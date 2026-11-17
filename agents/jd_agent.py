@@ -22,6 +22,7 @@ logger = get_logger(__name__)
 settings = get_settings()
 
 _cache = diskcache.Cache(settings.CACHE_DIR)
+_COLLECTION_FIELDS = {"required_skills", "preferred_skills", "responsibilities", "keywords", "weighting_signals"}
 
 
 def _get_jd_chain():
@@ -58,7 +59,9 @@ async def parse_job_description(jd_text: str) -> tuple[str, JobDescriptionStruct
 
         try:
             raw_output = await invoke_with_retry(chain, {"job_description": jd_text})
-            structured = JobDescriptionStructured(**raw_output)
+            structured = JobDescriptionStructured.model_validate({
+                key: value for key, value in raw_output.items() if value is not None or key not in _COLLECTION_FIELDS
+            })
         except ValidationError as e:
             logger.error("jd_validation_error", jd_id=jd_id, issues=e.error_count())
             raise

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { isAxiosError } from 'axios'
 import { getHistoryBatch, saveCandidateReview } from '../api/client'
-import type { CandidateReview, Evaluation, InterviewRecord } from '../types'
+import type { CandidateOutcome, CandidateReview, Evaluation, InterviewRecord } from '../types'
 import { CandidateBrief } from './CandidateBrief'
 import { WorkbenchDialog } from './WorkbenchDialog'
 import { InterviewReassessment } from './InterviewReassessment'
@@ -17,6 +17,7 @@ export function CandidateReviewDialog({ batchId, candidateId, name, analysis, pr
   const [busy, setBusy] = useState(false)
   const [interviewBusy, setInterviewBusy] = useState(false)
   const [interview, setInterview] = useState<InterviewRecord>()
+  const [outcome, setOutcome] = useState<CandidateOutcome | null>()
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -24,6 +25,7 @@ export function CandidateReviewDialog({ batchId, candidateId, name, analysis, pr
     void getHistoryBatch(batchId).then(batch => {
       if (active) {
         setInterview(batch.interview_reviews?.[candidateId])
+        setOutcome(batch.candidates.find(candidate => candidate.candidate_id === candidateId)?.outcome)
         setReview(batch.candidate_reviews?.[candidateId] || emptyReview)
       }
     }).catch(() => {
@@ -59,11 +61,14 @@ export function CandidateReviewDialog({ batchId, candidateId, name, analysis, pr
   >
     {review ? <fieldset className="space-y-4" disabled={locked}>
       <InterviewReassessment batchId={batchId} candidateId={candidateId} analysis={analysis}
-        initial={interview} onBusyChange={setInterviewBusy} onConfirmed={onConfirmed} />
+        initial={interview} onBusyChange={setInterviewBusy} onConfirmed={() => {
+          onConfirmed?.()
+          void getHistoryBatch(batchId).then(batch => setOutcome(batch.candidates.find(candidate => candidate.candidate_id === candidateId)?.outcome)).catch(() => {})
+        }} />
       <details className="rounded-xl border border-slate-200 p-4">
         <summary className="cursor-pointer font-semibold text-slate-900">查看候选人分析与提问</summary>
         <div className="mt-4">
-          <CandidateBrief analysis={analysis} previewUrl={previewUrl} editor={{ value: review, onChange: setReview }} />
+          <CandidateBrief analysis={analysis} outcome={outcome} previewUrl={previewUrl} editor={{ value: review, onChange: setReview }} />
         </div>
       </details>
       <label className="block">候选人总备注

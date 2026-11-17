@@ -93,6 +93,10 @@ export function getResumePreviewUrl(sessionId: string, candidateId: string) {
   return `${BASE}/api/resumes/preview-file/${sessionId}/${candidateId}`
 }
 
+export function getHistoryOriginalPdfUrl(batchId: string, candidateId: string, download = false) {
+  return `${BASE}/api/history/${batchId}/candidates/${candidateId}/original.pdf${download ? '?download=true' : ''}`
+}
+
 export async function closeResumeSession(sessionId: string) {
   await api.delete(`/api/resumes/session/${sessionId}`)
 }

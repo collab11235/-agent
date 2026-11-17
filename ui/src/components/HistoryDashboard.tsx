@@ -1,22 +1,27 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { isAxiosError } from 'axios'
-import { deleteHistoryBatch, downloadHistoryReports, getHistoryBatch, getHistoryReportUrl, listHistory, updateHistoryBatch } from '../api/client'
-import type { BatchCounts, BatchDetail, BatchStatus, BatchSummary, HistoryCandidate, Stage, WSResultMsg } from '../types'
+import { ChevronDown } from 'lucide-react'
+import { deleteHistoryBatch, getHistoryBatch, listHistory, updateHistoryBatch } from '../api/client'
+import type { BatchCounts, BatchDetail, BatchStatus, BatchSummary, HistoryCandidate, WSResultMsg } from '../types'
 import { CandidateReviewDialog } from './CandidateReviewDialog'
-import { matchVerdictLabels } from './CandidateBrief'
-import { HistoryCandidateIndex, HistoryScore, outcomeLabels, type CandidateFilters } from './HistoryCandidateIndex'
+import { HistoryCandidateIndex, type CandidateFilters } from './HistoryCandidateIndex'
+import { HistoryScoringRule } from './HistoryCandidateTable'
 
 const statusLabels: Record<BatchStatus, string> = { pending: '待处理', reviewed: '已复核', archived: '已归档' }
-const resultLabels: Partial<Record<Stage, string>> = { done: '已评分', review: '待复核', filtered: '初筛未通过', error: '处理失败', skipped: '已跳过' }
+const batchStatusTone: Record<BatchStatus, string> = {
+  pending: 'bg-amber-50 text-amber-900 ring-amber-200',
+  reviewed: 'bg-emerald-50 text-emerald-800 ring-emerald-200',
+  archived: 'bg-slate-100 text-slate-700 ring-slate-200',
+}
 const groups: { key: keyof BatchCounts; label: string; color: string }[] = [
-  { key: 'passed', label: '高分可推进', color: '#20976a' },
-  { key: 'scored', label: '其他可推进', color: '#5375de' },
-  { key: 'review', label: '优先复核', color: '#ce9237' },
-  { key: 'information_needed', label: '资料待补', color: '#9c80c9' },
-  { key: 'filtered', label: '初筛未通过', color: '#c85e69' },
-  { key: 'other', label: '失败或跳过', color: '#8795a8' },
+  { key: 'high', label: '优秀分档', color: '#229672' },
+  { key: 'scored', label: '备选', color: '#4e78c9' },
+  { key: 'filtered', label: '岗位不匹配', color: '#c78346' },
+  { key: 'other', label: '分析异常', color: '#8191a6' },
 ]
 const formatDate = (value: string) => new Date(value).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
+const chartDate = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+const chartPercent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 })
 export const formatDuration = (seconds: number) => seconds < 60 ? `${Math.floor(seconds)} 秒` : `${Math.floor(seconds / 60)} 分 ${Math.floor(seconds % 60)} 秒`
 
 function historyError(error: unknown) {
@@ -28,124 +33,66 @@ function historyError(error: unknown) {
 
 function Charts({ rows, stats }: { rows: BatchSummary[]; stats: BatchCounts & { total: number } }) {
   let boundary = 0
-  const arcs = groups.map(({ key, color }) => {
-    const start = boundary
-    boundary += 100 * stats[key] / Math.max(1, stats.total)
-    return `${color} ${start}% ${boundary}%`
+  const distribution = groups.map(group => {
+    const offset = boundary
+    const count = stats[group.key]
+    const ratio = count / Math.max(1, stats.total)
+    boundary += ratio * 100
+    return { ...group, count, ratio, offset }
   })
   const recent = rows.slice(0, 5)
   const maximum = Math.max(1, ...recent.map(b => b.total))
-  return <div className="grid gap-4 md:grid-cols-2">
-    <section className="work-card">
+  return <div className="grid gap-5 min-[920px]:grid-cols-[1.08fr_1fr]">
+    <section className="work-card !rounded-[18px] sm:!p-6">
       <h2 className="work-heading">筛选结果分布</h2>
-      <p className="work-muted">全部历史批次 · 高度匹配按 80 分统计</p>
-      <div className="mt-4 flex flex-wrap items-center gap-5">
-        <div className="history-ring" style={{ background: stats.total ? `conic-gradient(${arcs.join(',')})` : '#edf1f6' }}>
-          <span><strong className="text-3xl block">{stats.total}</strong>份简历</span>
-        </div>
-        <ul className="flex-1 min-w-36 text-sm space-y-2">
-          {groups.map(({ key, label, color }) => <li key={key} className="flex items-center justify-between gap-3">
-            <span><i className="inline-block w-2.5 h-2.5 rounded-sm mr-2" style={{ background: color }} />{label}</span>
-            <strong>{stats[key]}</strong>
-          </li>)}
-        </ul>
+      <p className="mt-1 work-muted">按各批次保存的分数线统计</p>
+      <div className="mt-5 grid items-center gap-x-5 gap-y-4 min-[480px]:grid-cols-[minmax(116px,155px)_minmax(0,1fr)] xl:grid-cols-[168px_minmax(0,1fr)]">
+        <figure className="relative mx-auto grid aspect-square w-36 place-items-center min-[480px]:w-full">
+          <svg className="size-full -rotate-90" viewBox="0 0 160 160" role="img"
+            aria-label={`${stats.total} 份简历。${distribution.map(row => `${row.label} ${row.count} 人`).join('，')}`}>
+            <circle cx="80" cy="80" r="68" fill="none" stroke="#edf2f7" strokeWidth="16" />
+            {distribution.filter(item => item.count > 0).map(item => <circle key={item.key} cx="80" cy="80" r="68" fill="none"
+              stroke={item.color} strokeWidth="16" pathLength="100" strokeDasharray={`${item.ratio * 100} 100`} strokeDashoffset={-item.offset} />)}
+          </svg>
+          <div className="pointer-events-none absolute text-center tabular-nums" aria-hidden="true">
+            <strong className="block text-4xl leading-none tracking-tight text-slate-900">{stats.total}</strong>
+            <span className="mt-1.5 block text-xs text-slate-600">份简历</span>
+          </div>
+        </figure>
+        <table aria-label="筛选结果人数和占比" className="w-full text-right text-[13px] tabular-nums text-slate-800">
+          <thead className="border-b border-slate-100 text-[11px] text-slate-600"><tr>
+            <th scope="col" className="pb-2 text-left font-medium">筛选结果</th>
+            <th scope="col" className="pb-2 pl-2 font-medium">人数</th>
+            <th scope="col" className="w-[3.7rem] pb-2 pl-2 font-medium">占比</th>
+          </tr></thead>
+          <tbody className="divide-y divide-slate-100">{distribution.map(item => <tr key={item.key}>
+            <th scope="row" className="py-2 text-left font-medium"><span aria-hidden="true" className="mr-2 inline-block size-2 rounded-full"
+              style={{ background: item.color }} />{item.label}</th>
+            <td className="py-2 pl-2 font-semibold">{item.count}</td>
+            <td className="py-2 pl-2 text-slate-600">{chartPercent.format(item.ratio)}</td>
+          </tr>)}</tbody>
+        </table>
       </div>
     </section>
-    <section className="work-card">
+    <section className="work-card !rounded-[18px] sm:!p-6">
       <h2 className="work-heading">最近批次</h2>
-      <p className="work-muted">最多展示 5 批</p>
-      <div className="mt-4 space-y-3">
-        {!recent.length && <p className="work-muted">完成分析后会显示各批次分布。</p>}
-        {recent.map(row => <div className="grid items-center gap-2 grid-cols-[minmax(0,1fr)_minmax(65px,1fr)_42px] text-sm" key={row.id}>
-          <span title={row.title} className="truncate">{row.title}</span>
-          <div className="flex h-2 rounded-full overflow-hidden bg-slate-100" role="img"
-            aria-label={groups.map(g => `${g.label}：${row.counts[g.key]} 人`).join('，')}>
-            {groups.map(g => <span key={g.key} style={{ width: `${100 * row.counts[g.key] / maximum}%`, background: g.color }} />)}
+      <p className="mt-1 work-muted">最近完成的批次 · 最多显示 5 批</p>
+      {!recent.length && <p className="mt-5 work-muted">完成分析后会显示各批次分布。</p>}
+      <ul className="mt-4 divide-y divide-slate-100">
+        {recent.map(row => <li className="grid items-center gap-x-3 gap-y-2 py-3 text-sm first:pt-1 last:pb-0 grid-cols-[minmax(0,1fr)_auto] min-[480px]:grid-cols-[minmax(0,1fr)_minmax(65px,0.8fr)_auto]" key={row.id}>
+          <div className="min-w-0">
+            <strong className="block break-words text-[13px] font-semibold text-slate-900">{row.title}</strong>
+            <time className="mt-0.5 block text-xs text-slate-600" dateTime={row.created_at}>{chartDate.format(new Date(row.created_at))}</time>
           </div>
-          <strong className="text-right">{row.total} 人</strong>
-        </div>)}
-      </div>
+          <div className="col-span-2 row-start-2 flex h-2.5 overflow-hidden rounded-full bg-slate-100 min-[480px]:col-span-1 min-[480px]:row-start-auto" role="img"
+            aria-label={groups.map(g => `${g.label}：${row.counts[g.key]} 人`).join('，')}>
+            {groups.filter(g => row.counts[g.key] > 0).map(g => <span key={g.key} style={{ width: `${100 * row.counts[g.key] / maximum}%`, background: g.color }} />)}
+          </div>
+          <strong className="col-start-2 row-start-1 whitespace-nowrap text-right tabular-nums min-[480px]:col-start-auto min-[480px]:row-start-auto">{row.total} 人</strong>
+        </li>)}
+      </ul>
     </section>
   </div>
-}
-
-function HistoryReports({ batch, onReview }: { batch: BatchDetail; onReview: (candidate: WSResultMsg['result']) => void }) {
-  const [selection, setSelection] = useState<string[]>([])
-  const [formats, setFormats] = useState<('html' | 'docx')[]>(['html'])
-  const [downloading, setDownloading] = useState(false)
-  const [downloadError, setDownloadError] = useState(false)
-  const exportable = batch.candidates.filter(candidate => candidate.analysis?.report).map(candidate => candidate.candidate_id)
-  const selected = exportable.filter(id => selection.includes(id))
-  const allSelected = exportable.length > 0 && selected.length === exportable.length
-  const scoreOf = (candidate: WSResultMsg['result']) => candidate.outcome?.current_score ?? candidate.analysis?.match_summary?.evidence_score ?? candidate.score
-  const scored = batch.candidates.filter(candidate => scoreOf(candidate) != null)
-  const unscored = batch.candidates.filter(candidate => scoreOf(candidate) == null)
-
-  async function download() {
-    setDownloading(true)
-    setDownloadError(false)
-    try {
-      await downloadHistoryReports(batch.id, selected, formats)
-    } catch {
-      setDownloadError(true)
-    } finally {
-      setDownloading(false)
-    }
-  }
-
-  return <>
-    {exportable.length > 0 && <div className="flex flex-wrap items-center gap-3 text-sm">
-      <label className="flex items-center gap-2">
-        <input type="checkbox" checked={allSelected} disabled={downloading}
-          onChange={event => setSelection(event.target.checked ? exportable : [])} />
-        全选有报告的候选人
-      </label>
-      <fieldset className="flex items-center gap-3" aria-label="报告格式" disabled={downloading}>
-        {([['HTML', 'html'], ['Word', 'docx']] as const).map(([label, format]) => <label key={format} className="flex items-center gap-1">
-          <input type="checkbox" checked={formats.includes(format)} onChange={event => {
-            const checked = event.target.checked
-            setFormats(current => checked ? [...current, format] : current.filter(value => value !== format))
-          }} />{label}
-        </label>)}
-      </fieldset>
-      <button type="button" className="work-button work-primary" disabled={downloading || !selected.length || !formats.length}
-        onClick={() => void download()}>{downloading ? '正在打包…' : `下载 ZIP（${selected.length} 份）`}</button>
-    </div>}
-    {downloadError && <p role="alert" className="work-muted">报告下载失败，请重新下载或打开单人报告确认该报告可读取。</p>}
-    {([['按当前分降序', scored], ['未生成评分', unscored]] as const).map(([label, candidates]) => candidates.length > 0 &&
-      <div className="space-y-2" key={label}>
-        <h3 className="font-medium">{label}（{candidates.length} 人）</h3>
-        <div className="overflow-x-auto"><table className="work-table" aria-label={label}>
-          <thead><tr>{exportable.length > 0 && <th>选择</th>}<th>候选人</th><th>评分</th><th>结果</th><th>报告</th></tr></thead>
-          <tbody>{candidates.map(candidate => {
-            const id = candidate.candidate_id
-            const name = candidate.name || candidate.file_name
-            const report = candidate.analysis?.report
-            return <tr key={id}>
-              {exportable.length > 0 && <td>{report && <input type="checkbox" aria-label={`选择 ${name} 的报告`}
-                checked={selected.includes(id)} disabled={downloading} onChange={event => {
-                  const checked = event.target.checked
-                  setSelection(current => checked ? [...current, id] : current.filter(value => value !== id))
-                }} />}</td>}
-              <td>{name}</td><td>{candidate.outcome ? <HistoryScore outcome={candidate.outcome} /> : scoreOf(candidate) ?? '—'}</td>
-              <td>{candidate.outcome
-                ? <><strong>{outcomeLabels[candidate.outcome.status]}</strong><p className="work-muted">{candidate.outcome.reason}</p></>
-                : candidate.analysis?.match_summary
-                ? <><strong>{matchVerdictLabels[candidate.analysis.match_summary.verdict]}</strong>
-                  <p className="work-muted">{candidate.analysis.match_summary.reason}</p></>
-                : candidate.screening_reason || candidate.error || resultLabels[candidate.stage] || '未评分'}</td>
-              <td>{report && <div className="flex flex-wrap gap-2">
-                {!import.meta.env.VITE_HOPEWISE_REMOTE_PREVIEW && <button type="button" className="work-button" onClick={() => onReview(candidate)}>
-                  信息补充
-                </button>}
-                <a className="work-button" href={getHistoryReportUrl(batch.id, id, 'html')} target="_blank" rel="noreferrer">查看 HTML</a>
-                <a className="work-button" href={getHistoryReportUrl(batch.id, id, 'docx')}>下载 Word</a>
-              </div>}</td>
-            </tr>
-          })}</tbody>
-        </table></div>
-      </div>)}
-  </>
 }
 
 export function HistoryDashboard() {
@@ -154,9 +101,12 @@ export function HistoryDashboard() {
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [status, setStatus] = useState<BatchStatus | ''>('')
-  const [index, setIndex] = useState<CandidateFilters | null>(null)
+  const [index, setIndex] = useState<{ key: number; filters: CandidateFilters }>({ key: 0, filters: {} })
+  const [activeBatch, setActiveBatch] = useState('')
   const [revision, setRevision] = useState(0)
   const [detail, setDetail] = useState<BatchDetail | null>(null)
+  const batchPanel = useRef<HTMLDetailsElement>(null)
+  const candidatePanel = useRef<HTMLDivElement>(null)
   const [draft, setDraft] = useState<BatchSummary | null>(null)
   const [review, setReview] = useState<{ batchId: string; candidate: WSResultMsg['result'] } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -181,10 +131,22 @@ export function HistoryDashboard() {
     finally { setBusy(false) }
   }
 
-  function openIndex(row: BatchSummary, filters: CandidateFilters) {
-    setIndex({ job: row.job_name, jd: row.jd_version, ...filters })
-    setDraft(null)
+  useEffect(() => {
+    if (!index.key) return
+    candidatePanel.current?.querySelector<HTMLSelectElement>('[aria-label="选择批次"]')?.focus({ preventScroll: true })
+    candidatePanel.current?.scrollIntoView({ block: 'start' })
+  }, [index.key])
+
+  function chooseBatch(id: string) {
+    setActiveBatch(id)
     setDetail(null)
+  }
+
+  function openBatch(row: BatchSummary, band: NonNullable<CandidateFilters['band']> = '') {
+    chooseBatch(row.id)
+    setDraft(null)
+    setIndex(current => ({ key: current.key + 1, filters: { job: row.job_name, band } }))
+    if (batchPanel.current) batchPanel.current.open = false
   }
   function openCandidate(entry: HistoryCandidate) {
     void act(async () => {
@@ -202,20 +164,17 @@ export function HistoryDashboard() {
   })
 
   return <section className="work-page space-y-4">
-    <div><h1 className="work-title">历史看板</h1><p className="work-muted">找回报告、评分和批次使用的配置。</p></div>
-    <nav aria-label="历史查看方式" className="flex flex-wrap gap-2">
-      <button className={`work-button ${index === null ? 'work-primary' : ''}`} onClick={() => setIndex(null)}>批次记录</button>
-      <button className={`work-button ${index !== null ? 'work-primary' : ''}`} onClick={() => { setIndex({}); setDraft(null); setDetail(null) }}>按岗位看候选人</button>
-    </nav>
+    <div><h1 className="work-title">历史看板</h1><p className="work-muted">按岗位、批次和分档查找候选人报告。</p></div>
     {message && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{message}
       <button className="ml-2 underline" onClick={() => void act(refresh)}>重试</button></p>}
     {!data && !message && <p role="status" className="work-muted">正在加载历史记录…</p>}
-    {index && <HistoryCandidateIndex initial={index} revision={revision} onReview={openCandidate} />}
-    {data && index === null && <>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {([['分析批次', data.stats.batches], ['简历总数', data.stats.total], ['可推进', data.stats.advance], ['优先复核', data.stats.review]] as const)
-          .map(([label, value]) => <div className="work-card" key={label}><p className="work-muted">{label}</p><strong className="text-3xl">{value}</strong></div>)}
-      </div>
+    {data && <details ref={batchPanel} className="group rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-2xl px-4 py-3.5 sm:px-5">
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1"><strong className="work-heading">批次与统计</strong>
+          <span className="text-xs text-slate-600">{data.stats.batches} 个批次 · {data.stats.total} 份简历</span></span>
+        <ChevronDown size={16} aria-hidden="true" className="shrink-0 text-slate-500 group-open:rotate-180" />
+      </summary>
+      <div className="space-y-4 border-t border-slate-100 bg-slate-50/50 p-3 sm:p-4">
       <Charts rows={data.batches} stats={data.stats} />
       <section className="work-card space-y-3">
         <h2 className="work-heading">批次记录</h2>
@@ -228,24 +187,38 @@ export function HistoryDashboard() {
           <input className="work-input" type="date" aria-label="批次开始日期" value={startDate} onChange={e => setStartDate(e.target.value)} />
           <input className="work-input" type="date" aria-label="批次结束日期" value={endDate} onChange={e => setEndDate(e.target.value)} />
         </div>
-        {!rows.length ? <p className="work-muted py-3">没有符合条件的历史批次。</p> : <div className="overflow-x-auto"><table className="work-table">
-          <thead><tr><th>批次</th><th>主题</th><th>人数</th><th>用时</th><th>状态</th><th>管理</th></tr></thead>
-          <tbody>{rows.map(row => <tr key={row.id}>
-            <td><strong>{row.title}</strong><p className="work-muted">{formatDate(row.created_at)}</p></td>
-            <td>{row.job_name}<p className="work-muted">{row.jd_known ? `JD ${row.jd_version.slice(0, 8)}` : '未保存 JD'}</p></td><td>{row.total}
-              <div className="flex flex-wrap gap-2 text-xs">
-                <button className="text-blue-800 underline" onClick={() => openIndex(row, { band: 'high' })}>高分 {row.counts.high}</button>
-                <button className="text-blue-800 underline" onClick={() => openIndex(row, { status: 'advance' })}>可推进 {row.counts.advance}</button>
-                <button className="text-blue-800 underline" onClick={() => openIndex(row, { status: 'priority_review' })}>优先复核 {row.counts.review}</button>
+        {!rows.length ? <p className="work-muted py-3">没有符合条件的历史批次。</p> : <div className="history-results">
+        <table role="table" aria-label="历史批次记录" className="history-table batch-record-table">
+          <thead role="rowgroup"><tr role="row">
+            <th role="columnheader" scope="col">批次信息</th><th role="columnheader" scope="col" className="w-[27%]">分析结果</th>
+            <th role="columnheader" scope="col" className="w-[12%]">用时</th><th role="columnheader" scope="col" className="w-[12%]">状态</th>
+            <th role="columnheader" scope="col" className="w-44">管理</th>
+          </tr></thead>
+          <tbody role="rowgroup">{rows.map(row => <tr role="row" key={row.id}>
+            <td role="cell" className="batch-record-name">
+              <strong className="block break-words font-semibold text-slate-950">{row.title}</strong>
+              {row.job_name.trim() !== row.title.trim() && <p className="mt-1 break-words text-xs text-slate-600">{row.job_name}</p>}
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500">
+                <time dateTime={row.created_at}>{formatDate(row.created_at)}</time>
+                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600">{row.jd_known ? `JD ${row.jd_version.slice(0, 8)}` : '未保存 JD'}</span>
               </div>
-            </td><td>{formatDuration(row.elapsed)}</td><td>{statusLabels[row.status]}</td>
-            <td><div className="flex gap-2">
-              <button className="work-button" disabled={busy} onClick={() => void act(async () => { setDetail(await getHistoryBatch(row.id)); setDraft(null) })}>查看</button>
-              <button className="work-button" disabled={busy} onClick={() => { setDraft(row); setDetail(null) }}>编辑</button>
-              <button className="work-button text-red-700" disabled={busy} onClick={() => {
+            </td>
+            <td role="cell" className="batch-record-count">
+              <div className="flex items-baseline gap-1.5"><strong className="text-2xl font-semibold leading-none tabular-nums text-slate-900">{row.total}</strong><span className="text-xs text-slate-500">人</span></div>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <button type="button" className="batch-result-link bg-emerald-50 text-emerald-800 ring-emerald-200 hover:bg-emerald-100" disabled={busy} onClick={() => openBatch(row, 'high')}>优秀分档 <strong>{row.counts.high}</strong></button>
+                <button type="button" className="batch-result-link bg-blue-50 text-blue-800 ring-blue-200 hover:bg-blue-100" disabled={busy} onClick={() => openBatch(row, 'medium')}>备选 <strong>{row.counts.scored}</strong></button>
+              </div>
+            </td>
+            <td role="cell" className="batch-record-elapsed whitespace-nowrap text-xs tabular-nums text-slate-600"><span className="mr-1.5 min-[1024px]:hidden">用时</span>{formatDuration(row.elapsed)}</td>
+            <td role="cell" className="batch-record-state"><span className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${batchStatusTone[row.status]}`}>{statusLabels[row.status]}</span></td>
+            <td role="cell" className="batch-record-actions"><div className="flex flex-wrap items-center gap-1.5">
+              <button type="button" className="history-action border-slate-900 bg-slate-900 text-white hover:bg-slate-700" disabled={busy} onClick={() => openBatch(row)}>查看</button>
+              <button type="button" className="history-action" disabled={busy} onClick={() => setDraft(row)}>编辑</button>
+              <button type="button" className="min-h-9 rounded-lg px-2 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50" disabled={busy} onClick={() => {
                 if (window.confirm(`删除批次「${row.title}」及其历史报告？`)) void act(async () => {
                   await deleteHistoryBatch(row.id)
-                  if (detail?.id === row.id) setDetail(null)
+                  if (activeBatch === row.id) chooseBatch('')
                   if (draft?.id === row.id) setDraft(null)
                   await refresh()
                 })
@@ -254,11 +227,11 @@ export function HistoryDashboard() {
           </tr>)}</tbody>
         </table></div>}
       </section>
-    </>}
     {draft && <form className="work-card space-y-3" onSubmit={e => {
       e.preventDefault()
       if (draft.title.trim()) void act(async () => {
         await updateHistoryBatch(draft.id, { title: draft.title, status: draft.status, note: draft.note })
+        if (detail?.id === draft.id) setDetail(null)
         await refresh()
         setDraft(null)
       })
@@ -271,29 +244,29 @@ export function HistoryDashboard() {
       <label className="block">人工备注<textarea className="work-input block w-full" maxLength={1500} value={draft.note} onChange={e => setDraft({ ...draft, note: e.target.value })} /></label>
       <div className="flex gap-2"><button className="work-button work-primary" disabled={busy}>保存记录</button><button type="button" className="work-button" onClick={() => setDraft(null)}>取消</button></div>
     </form>}
-    {detail && <section className="work-card space-y-3" aria-label="批次详情">
-      <div className="flex items-center justify-between gap-3"><h2 className="work-heading">{detail.title}</h2><button className="work-button" onClick={() => setDetail(null)}>关闭详情</button></div>
-      <p className="work-muted">{detail.note || [detail.role, detail.theme, formatDuration(detail.elapsed)].filter(Boolean).join(' · ')}</p>
-      <details><summary className="cursor-pointer font-medium text-blue-700">当时使用的配置</summary>
-        <p className="work-muted whitespace-pre-wrap mt-2">{detail.configuration.job_description}</p>
-        {detail.configuration.theme?.focus && <p className="work-muted mt-2">{detail.configuration.theme.focus}</p>}
-        {detail.configuration.interview_focus && <p className="work-muted mt-2">岗位面试重点　{detail.configuration.interview_focus}</p>}
-        {detail.configuration.round_focus && <p className="work-muted mt-2">本轮重点　{detail.configuration.round_focus}</p>}
-        <ul className="mt-2 text-sm">{detail.configuration.scoring_schema?.dimensions.map(d => <li key={d.name}>{d.label} · {d.max_points} 分</li>)}</ul>
-      </details>
-      <HistoryReports key={detail.id} batch={detail} onReview={candidate => setReview({ batchId: detail.id, candidate })} />
-    </section>}
+      </div>
+    </details>}
+    <div ref={candidatePanel} className="scroll-mt-4">
+      <HistoryCandidateIndex key={index.key} initial={index.filters} revision={revision} batches={data?.batches ?? []}
+        batchId={activeBatch} onBatchChange={chooseBatch} onReview={openCandidate} configuration={<>
+          <button type="button" className="history-action" disabled={busy} aria-expanded={detail?.id === activeBatch} onClick={() => {
+            if (detail?.id === activeBatch) setDetail(null)
+            else void act(async () => setDetail(await getHistoryBatch(activeBatch)))
+          }}>当时使用的配置</button>
+          {detail?.id === activeBatch && <div className="basis-full space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <HistoryScoringRule version={detail} />
+            {detail.note && <p className="work-muted">批次备注　{detail.note}</p>}
+            <p className="work-muted whitespace-pre-wrap">{detail.configuration.job_description}</p>
+            {detail.configuration.theme?.focus && <p className="work-muted">{detail.configuration.theme.focus}</p>}
+            {detail.configuration.interview_focus && <p className="work-muted">岗位面试重点　{detail.configuration.interview_focus}</p>}
+            {detail.configuration.round_focus && <p className="work-muted">本轮重点　{detail.configuration.round_focus}</p>}
+            <ul className="text-sm">{detail.configuration.scoring_schema?.dimensions.map(d => <li key={d.name}>{d.label} · {d.max_points} 分</li>)}</ul>
+          </div>}
+        </>} />
+    </div>
     {review?.candidate.analysis && <CandidateReviewDialog batchId={review.batchId}
       candidateId={review.candidate.candidate_id} name={review.candidate.name || review.candidate.file_name} analysis={review.candidate.analysis}
-      onConfirmed={() => void act(async () => {
-        await refresh()
-        if (detail?.id === review.batchId) setDetail(await getHistoryBatch(review.batchId))
-      })}
-      onClose={() => setReview(null)} onSaved={saved => {
-        setDetail(current => current?.id === review.batchId ? {
-          ...current, candidate_reviews: { ...current.candidate_reviews, [review.candidate.candidate_id]: saved },
-        } : current)
-      }}
+      onConfirmed={() => void act(refresh)} onClose={() => setReview(null)}
     />}
   </section>
 }

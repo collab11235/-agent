@@ -7,9 +7,9 @@ from __future__ import annotations
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+import psycopg
+from fastapi import FastAPI, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 
 from core.config import get_settings
 from core.logging_config import get_logger, setup_logging
@@ -79,3 +79,16 @@ async def health():
     except ModelSettingsError:
         model = None
     return {"status": "ok", "app": "简历分析 Agent", "model": model}
+
+
+@app.get("/api/status")
+def system_status(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    if not settings.DATABASE_URL:
+        return {"status": "error", "detail": "尚未配置历史数据库。"}
+    try:
+        with psycopg.connect(settings.DATABASE_URL, connect_timeout=2) as conn:
+            conn.execute("SELECT 1")
+    except psycopg.Error:
+        return {"status": "error", "detail": "无法连接历史数据库。"}
+    return {"status": "ok", "detail": "服务和历史数据库可访问。"}

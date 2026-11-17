@@ -236,7 +236,7 @@ def _state_to_record(state: dict, candidate_id: str, file_name: str) -> Processe
             screening_reason=state.get("screening_reason"),
             preview_available=state.get("file_type") == "pdf" and stage != "skipped",
     )
-    candidate.outcome = current_outcome(candidate.model_dump())
+    candidate.outcome = current_outcome(candidate.model_dump(), score_lines=(state.get("jd_structured") or {}).get("score_lines"))
     return ProcessedCandidateRecord(
         candidate=candidate,
         resume_structured=ResumeStructured.model_validate(resume if isinstance(resume, dict) else {}),
@@ -348,6 +348,7 @@ async def run_pipeline(
             await asyncio.to_thread(
                 save_batch, session, get_results(session_id), configuration_snapshot or {},
                 round(monotonic() - started, 2),
+                {candidate_id: preview["file_path"] for candidate_id, preview in _previews.get(session_id, {}).items()},
             )
             session.history_saved = True
         except Exception as exc:
