@@ -4,8 +4,9 @@ Handles REST routes + WebSocket for real-time progress.
 """
 from __future__ import annotations
 
+import asyncio
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 import psycopg
 from fastapi import FastAPI, Response, WebSocket, WebSocketDisconnect
@@ -14,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from core.config import get_settings
 from core.logging_config import get_logger, setup_logging
 from core.model_settings import ModelSettingsError, load_model_config
+from server.analysis_queue import run_queue
 from server.routes import history, jobs, resumes, settings as settings_router, themes, export as export_router
 from server.ws.manager import manager
 
@@ -27,8 +29,15 @@ async def lifespan(app: FastAPI):
     os.makedirs(settings.CACHE_DIR, exist_ok=True)
     os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
     logger.info("ai_afs_started", model=settings.MODEL_NAME, concurrency=settings.MAX_CONCURRENCY)
-    yield
-    logger.info("ai_afs_shutdown")
+    worker = asyncio.create_task(run_queue()) if settings.DATABASE_URL else None
+    try:
+        yield
+    finally:
+        if worker:
+            worker.cancel()
+            with suppress(asyncio.CancelledError):
+                await worker
+        logger.info("ai_afs_shutdown")
 
 
 app = FastAPI(

@@ -55,6 +55,32 @@ def test_model_permission_error_is_not_retried():
     assert chain.calls == 1
 
 
+def test_model_transport_failure_recovers_after_the_regular_retry_limit(monkeypatch):
+    import httpx
+    from openai import APIConnectionError
+    from agents import llm_client
+    from core.model_settings import ModelConfig
+
+    monkeypatch.setattr(llm_client.settings, "MAX_LLM_RETRIES", 3)
+    monkeypatch.setattr(llm_client.settings, "MAX_LLM_TRANSPORT_RETRIES", 5)
+    monkeypatch.setattr(llm_client.settings, "LLM_RETRY_MAX_WAIT", 0)
+    monkeypatch.setattr(llm_client, "get_model_config",
+                        lambda: ModelConfig("https://example.invalid/v1", "synthetic", "test-key"))
+
+    class UnstableConnection:
+        calls = 0
+
+        async def ainvoke(self, _):
+            self.calls += 1
+            if self.calls <= 3:
+                raise APIConnectionError(request=httpx.Request("POST", "https://example.invalid/v1"))
+            return {"ok": True}
+
+    chain = UnstableConnection()
+    assert asyncio.run(invoke_with_retry(chain, {})) == {"ok": True}
+    assert chain.calls == 4
+
+
 def test_browser_competency_is_grouped_and_asked_once():
     job = JobDescriptionStructured(role_title="开发", required_skills=["HTTP", "浏览器请求抓取", "开发者工具抓包分析"])
     assert required_items(job, [], "负责使用浏览器及开发者工具抓包分析") == [BROWSER_REQUIREMENT]

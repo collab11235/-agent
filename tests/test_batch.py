@@ -82,6 +82,61 @@ def test_model_permission_failure_stops_queued_resumes(tmp_path, monkeypatch):
         assert sum("未提交分析" in row["error"] for row in batch["results"]) == 2
 
 
+
+def test_retry_one_history_resume_uses_original_scoring_and_checks_file(tmp_path, monkeypatch):
+    import hashlib
+
+    original = docx_file("Synthetic candidate delivered Python automation.")
+    fingerprint = hashlib.sha256(original).hexdigest()
+    batch_id, candidate_id = uuid4(), uuid4()
+    stored = {"candidate_id": str(candidate_id), "file_name": "original.docx", "stage": "error",
+              "resume_fingerprint": fingerprint}
+    configuration = {
+        "job_name": "Original role", "job_description": "Original JD",
+        "job": {"role_title": "Original role", "interview_focus": "Original focus",
+                "score_lines": {"excellent_above": 84, "mismatch_below": 59}},
+        "scoring_schema": {"dimensions": [
+            {"name": "delivery", "label": "Delivery", "description": "Original rubric", "max_points": 100},
+        ]},
+    }
+    monkeypatch.setattr(resumes.settings, "DATABASE_URL", "postgresql://unused")
+    monkeypatch.setattr(resumes.settings, "UPLOAD_DIR", str(tmp_path))
+    monkeypatch.setattr(resumes.settings, "XAI_API_KEY", "synthetic-key")
+    monkeypatch.setattr(resumes, "get_batch", lambda key: {
+        "role": "Original role", "configuration": configuration, "candidates": [stored],
+    } if key == batch_id else None)
+    monkeypatch.setattr(resumes, "get_original_resume", lambda *args: None)
+    submitted = []
+
+    def enqueue(task_id, payload):
+        submitted.append(payload)
+        return len(submitted) < 3
+
+    monkeypatch.setattr(resumes.analysis_queue, "enqueue", enqueue)
+    client = TestClient(app)
+    uri = f"/api/resumes/history/{batch_id}/candidates/{candidate_id}/retry"
+    assert client.post(uri).status_code == 422
+    assert client.post(uri, files={"file": ("other.docx", docx_file("Wrong candidate"))}).status_code == 422
+    assert not submitted
+    response = client.post(uri, files={"file": ("original.docx", original)})
+    assert response.status_code == 200, response.text
+    assert submitted[0]["configuration"] == configuration
+    assert submitted[0]["job"]["score_lines"]["excellent_above"] == 84
+    assert submitted[0]["force_reanalysis"] and submitted[0]["retry_source"] == f"{batch_id}/{candidate_id}"
+    assert submitted[0]["files"][0][2] == "docx"
+
+    stored.update(stage="skipped", screening_outcome="duplicate")
+    monkeypatch.setattr(resumes, "get_original_resume", lambda *args: ("original.docx", original))
+    assert client.post(uri).status_code == 409 and len(submitted) == 1
+    response = client.post(uri, data={"force_reanalysis": "true"})
+    assert response.status_code == 200, response.text
+    active = client.post(uri, data={"force_reanalysis": "true"})
+    assert active.status_code == 409
+    from pathlib import Path
+
+    assert not Path(submitted[-1]["files"][0][0]).exists()
+
+
 def test_batch_ranking_and_exports(tmp_path, monkeypatch):
     monkeypatch.setattr(resumes.settings, "UPLOAD_DIR", str(tmp_path))
     monkeypatch.setattr(resumes.settings, "XAI_API_KEY", "synthetic-key")

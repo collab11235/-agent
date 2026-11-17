@@ -12,7 +12,10 @@ interface Props {
   overrideHardGates: boolean
   savedJobName?: string
   onBack: () => void
+  uploading: boolean
+  onUploadProgress: (progress: number | null) => void
   onProcessingStarted: (sessionId: string, totalFiles: number, skipped: string[]) => void
+  onUploadFailed: (message: string) => void
 }
 
 export const ResumeUpload: React.FC<Props> = ({
@@ -23,11 +26,15 @@ export const ResumeUpload: React.FC<Props> = ({
   overrideHardGates,
   savedJobName,
   onBack,
+  uploading,
+  onUploadProgress,
   onProcessingStarted,
+  onUploadFailed,
 }) => {
   const [files, setFiles] = useState<File[]>([])
   const [dragging, setDragging] = useState(false)
-  const [loading, setLoading] = useState(false)
+  const loading = uploading
+  const submitting = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const [focus, setFocus] = useState('')
   const [forceReanalysis, setForceReanalysis] = useState(false)
@@ -52,19 +59,24 @@ export const ResumeUpload: React.FC<Props> = ({
   }, [loading])
 
   const handleSubmit = async () => {
-    if (!files.length || limitError || loading) return
-    setLoading(true)
+    if (!files.length || limitError || loading || submitting.current) return
+    submitting.current = true
+    onUploadProgress(0)
     setError(null)
     try {
       const res = await processResumes(jdText, files, scoringSchema, savedJobName, interviewFocus,
-        focus.trim(), overrideHardGates ? hardGates : undefined, forceReanalysis)
+        focus.trim(), overrideHardGates ? hardGates : undefined, forceReanalysis,
+        event => onUploadProgress(event.total ? Math.round(event.loaded / event.total * 100) : 0))
+      setFiles([])
       onProcessingStarted(res.session_id, res.total_files, res.skipped || [])
     } catch (e) {
       const detail = isAxiosError(e) ? e.response?.data?.detail : null
-      const msg = typeof detail === 'string' ? detail : '启动简历筛选失败，请重试。'
+      const msg = typeof detail === 'string' ? detail : '提交分析任务失败，请重试。'
       setError(msg)
+      onUploadFailed(msg)
     } finally {
-      setLoading(false)
+      submitting.current = false
+      onUploadProgress(null)
     }
   }
 
@@ -157,7 +169,7 @@ export const ResumeUpload: React.FC<Props> = ({
           <p id="analysis-cache-help" className="work-muted">默认复用相同简历和岗位配置的分析。勾选后，本轮跳过简历分析缓存，重新调用模型。</p>
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={handleSubmit} disabled={loading || Boolean(limitError) || files.length === 0} className="work-button work-primary">
-              {loading ? <><Loader2 className="w-4 h-4 animate-spin mr-1.5" />正在提交…</> : <>开始分析{files.length ? ` · ${files.length} 份` : ''}<ChevronRight className="w-4 h-4 ml-1" /></>}
+              {loading ? <><Loader2 className="w-4 h-4 animate-spin mr-1.5" />正在提交…</> : <>提交分析{files.length ? ` · ${files.length} 份` : ''}<ChevronRight className="w-4 h-4 ml-1" /></>}
             </button>
             <button type="button" onClick={onBack} disabled={loading} className="work-button">编辑岗位配置</button>
           </div>

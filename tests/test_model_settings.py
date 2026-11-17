@@ -104,6 +104,27 @@ def test_mcp_config_and_probe_use_the_same_trusted_connector(monkeypatch):
     assert client.get("/api/settings/mcp/config", headers={"host": "outside.example"}).status_code == 403
 
 
+def test_manual_model_check_retries_transient_connection_error(monkeypatch):
+    from openai import APIConnectionError
+    from server.routes import settings as routes
+
+    attempts = 0
+
+    async def probe(config):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise APIConnectionError(request=httpx.Request("POST", "https://example.invalid"))
+
+    monkeypatch.setattr(routes, "probe_model", probe)
+    client = TestClient(app, base_url="http://localhost")
+    response = client.post("/api/settings/model/test", json={
+        "base_url": "https://example.invalid/v1", "model": "fixture", "api_key": "test-key",
+    })
+    assert response.json() == {"ok": True}
+    assert attempts == 2
+
+
 def test_model_probe_uses_draft_without_saving_and_hides_provider_error(tmp_path, monkeypatch):
     monkeypatch.setattr(get_settings(), "CACHE_DIR", str(tmp_path))
     requests = []

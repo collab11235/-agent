@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     # Pipeline concurrency
     MAX_CONCURRENCY: int = 5
     MAX_LLM_RETRIES: int = 3
+    MAX_LLM_TRANSPORT_RETRIES: int = 5
     LLM_RETRY_MIN_WAIT: float = 1.0
     LLM_RETRY_MAX_WAIT: float = 10.0
 

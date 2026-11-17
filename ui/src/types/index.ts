@@ -136,6 +136,7 @@ export interface TranscriptPreview {
 export interface InterviewDraft {
   exchanges: InterviewExchange[]
   original_score: number | null
+  proposed_score?: number | null
   dimensions: {
     name: string
     label: string
@@ -247,10 +248,17 @@ export interface SavedJobProfile {
 
 export interface ScreeningRule { requirement: string; statement: string }
 export type ReportFormat = 'html' | 'docx'
+export type ArchiveFormat = ReportFormat | 'pdf'
 
 export type AppStep = 'jd' | 'upload' | 'processing' | 'results'
 
-export type BatchStatus = 'pending' | 'reviewed' | 'archived'
+export type BatchStatus = 'pending' | 'in_progress' | 'reviewed' | 'completed' | 'archived'
+export type FollowUpStatus = 'awaiting_interview' | 'interviewed' | 'reviewed'
+export interface JobBoardSettings {
+  display_name: string
+  status: 'open' | 'paused' | 'closed'
+  hidden: boolean
+}
 export type BatchCounts = { passed: number; scored: number; review: number; filtered: number; other: number; high: number; advance: number; information_needed: number }
 export interface HistoryJobVersion {
   job_name: string
@@ -270,6 +278,11 @@ export interface HistoryCandidate extends HistoryJobVersion {
   has_original_pdf: boolean
   resume_fingerprint: string | null
   outcome: CandidateOutcome
+  follow_up_status: FollowUpStatus
+  stage: Stage
+  screening_outcome: ScreeningOutcome
+  has_retry_original: boolean
+  has_retry_configuration: boolean
 }
 export interface BatchSummary extends HistoryJobVersion {
   id: string

@@ -81,15 +81,24 @@ def save_batch(session: SessionInfo, candidates: list[CandidateResult], configur
                 except OSError:
                     logger.warning("original_pdf_unavailable", candidate_id=candidate_id)
                     continue
-                if not content.startswith(b"%PDF-"):
+                is_pdf = content.startswith(b"%PDF-") and Path(entry["file_name"]).suffix.lower() == ".pdf"
+                is_retry_docx = (entry["stage"] in {"error", "skipped"} and content.startswith(b"PK\x03\x04")
+                                 and Path(entry["file_name"]).suffix.lower() == ".docx")
+                if not is_pdf and not is_retry_docx:
                     continue
                 conn.execute("INSERT INTO hopewise_original_resumes VALUES (%s,%s,%s,%s)",
                              (batch_id, UUID(candidate_id), entry["file_name"], content))
-                entry["has_original_pdf"] = True
+                entry["has_original_pdf"] = is_pdf
+                entry["has_retry_original"] = True
             conn.execute("UPDATE hopewise_analysis_history SET details=%s WHERE id=%s", (Jsonb(payload), batch_id))
 
 
 def get_original_pdf(batch_id: UUID, candidate_id: UUID) -> tuple[str, bytes] | None:
+    original = get_original_resume(batch_id, candidate_id)
+    return original if original and original[1].startswith(b"%PDF-") else None
+
+
+def get_original_resume(batch_id: UUID, candidate_id: UUID) -> tuple[str, bytes] | None:
     with connection() as conn:
         if not conn.execute("SELECT to_regclass('hopewise_original_resumes')").fetchone()[0]:
             return None
@@ -144,6 +153,21 @@ def update_batch(key: UUID, values: dict):
         _initialize(conn)
         return conn.execute("UPDATE hopewise_analysis_history SET details=details || %s WHERE id=%s",
                             (Jsonb(values), key)).rowcount == 1
+
+
+def save_candidate_follow_up(key: UUID, candidate_id: UUID, status: str) -> bool:
+    candidate_key = str(candidate_id)
+    with connection() as conn:
+        _initialize(conn)
+        return conn.execute("""
+            UPDATE hopewise_analysis_history
+            SET details = jsonb_set(details, '{candidate_follow_up}',
+                COALESCE(details->'candidate_follow_up', '{}'::jsonb) || jsonb_build_object(%s::text, %s::text))
+            WHERE id=%s AND EXISTS (
+                SELECT 1 FROM jsonb_array_elements(details->'candidates') AS candidate
+                WHERE candidate->>'candidate_id'=%s
+            )
+        """, (candidate_key, status, key, candidate_key)).rowcount == 1
 
 
 def save_candidate_review(key: UUID, candidate_id: UUID, values: dict) -> dict | None:

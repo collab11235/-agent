@@ -76,9 +76,14 @@ def test_history_reports_download_saved_selection(monkeypatch):
     low = candidate(0, "Stored report for lower score")
     high = candidate(95, "Stored report for higher score")
     pending = candidate(None, "Stored report awaiting review")
-    batch = {"role": "Engineer", "theme": "General", "candidates": [unscored, low, pending, high]}
+    unscored["has_original_pdf"] = True
+    pdf_content = b"%PDF-1.7\nsynthetic original"
+    batch = {"id": str(batch_id), "role": "Engineer", "theme": "General", "candidates": [unscored, low, pending, high]}
     monkeypatch.setattr(get_settings(), "DATABASE_URL", "postgresql://unused")
     monkeypatch.setattr(history, "get_batch", lambda key: batch if key == batch_id else None)
+    monkeypatch.setattr(history, "get_original_pdf", lambda key, candidate_id: (
+        ("模拟简历.pdf", pdf_content) if (key, str(candidate_id)) == (batch_id, unscored["candidate_id"]) else None
+    ))
 
     app = FastAPI()
     app.include_router(router)
@@ -119,11 +124,24 @@ def test_history_reports_download_saved_selection(monkeypatch):
             assert client.post(f"{url}/reports", json={
                 "candidate_ids": [high["candidate_id"], candidate_id], "formats": ["html"],
             }).status_code == 404
-        for formats in ([], ["pdf"]):
+        for formats in ([], ["png"]):
             assert client.post(f"{url}/reports", json={
                 "candidate_ids": [high["candidate_id"]], "formats": formats,
             }).status_code == 422
         assert client.post(f"{url}/reports", json={"candidate_ids": [], "formats": ["docx"]}).status_code == 422
+        assert client.post(f"{url}/reports", json={
+            "candidate_ids": [high["candidate_id"]], "formats": ["pdf"],
+        }).status_code == 404
+        for formats, expected in ((["pdf"], ["pdf"]), (["html", "docx", "pdf"], ["docx", "html", "pdf"])):
+            mixed = client.post("/api/history/candidate-reports", json={
+                "candidates": [{"batch_id": str(batch_id), "candidate_id": item["candidate_id"]}
+                               for item in (unscored, high)],
+                "formats": formats,
+            })
+            assert mixed.status_code == 200, mixed.text
+            with ZipFile(io.BytesIO(mixed.content)) as archive:
+                assert sorted(name.rsplit(".", 1)[-1] for name in archive.namelist()) == expected
+                assert archive.read("01-模拟简历.pdf") == pdf_content
 
 
 def test_history_original_pdf_preview_and_download(monkeypatch):
@@ -237,6 +255,114 @@ def test_history_index_and_export_follow_confirmed_scores(monkeypatch):
             for name, change in ((word_first, "76 → 84"), (word_second, "86 → 72")):
                 doc = Document(io.BytesIO(archive.read(name)))
                 assert any(change in paragraph.text for paragraph in doc.paragraphs)
+
+
+def test_interview_draft_and_publication_keep_scores_and_reasons_in_sync(monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from server.routes import history as routes
+
+    batch_id, candidate_id = uuid4(), uuid4()
+    dim = {"name": "delivery", "label": "Delivery", "description": "Delivery", "max_points": 100}
+    batch = {
+        "id": str(batch_id), "role": "Engineer", "theme": "General", "title": "Engineering batch",
+        "created_at": "2026-11-17T00:00:00+00:00", "configuration": {"job_description": "Own deployment"},
+        "candidates": [{"candidate_id": str(candidate_id), "file_name": "sample.docx", "score": 76,
+                        "stage": "done", "analysis": {"fit_score": 76, "explanation": [], "rubric": [dim],
+                        "dimensions": [{"name": "delivery", "score": 76, "reason": "Initial", "evidence": "Deployment"}],
+                        "report": {"summary": "Stored report"}}}],
+        "interview_reviews": {},
+    }
+    monkeypatch.setattr(get_settings(), "DATABASE_URL", "postgresql://unused")
+    monkeypatch.setattr(history, "get_batch", lambda _: batch)
+    monkeypatch.setattr(history, "list_candidate_batches", lambda: [batch])
+    monkeypatch.setattr(routes, "get_model_config", lambda: SimpleNamespace(has_api_key=True))
+    monkeypatch.setattr(routes, "use_model_config", lambda _: nullcontext())
+    monkeypatch.setattr(routes, "build_chain", lambda *args: None)
+    suggestions = iter([(86, "I owned the recovery"), (57, "I only watched"), (40, "Deployment")])
+
+    async def invoke(*args):
+        score, quote = next(suggestions)
+        return {"dimensions": [{"name": "delivery", "score": score, "reason": "Interview evidence",
+                                "exchange_index": 2, "quote": quote}]}
+
+    monkeypatch.setattr(routes, "invoke_with_retry", invoke)
+
+    def save(_key, candidate, revision, values):
+        record = {**values, "revision": revision + 1}
+        batch["interview_reviews"][str(candidate)] = record
+        return record
+
+    monkeypatch.setattr(history, "save_interview_review", save)
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as client:
+        base = f"/api/history/{batch_id}"
+        parsed = client.post(f"{base}/candidates/{candidate_id}/interview/import", json={
+            "text": "面试官：你负责哪些工作？\n候选人：我只旁听了评审。",
+        })
+        assert parsed.status_code == 200, parsed.text
+        assert parsed.json()["exchanges"][0]["answer"] == "我只旁听了评审。"
+        previous = 76
+        for iteration, answer, score, band in (
+            (0, "I owned the recovery", 86, "high"),
+            (1, "I only watched", 57, "filtered"),
+            (2, "Deployment.", 76, "scored"),
+        ):
+            revision = iteration * 2
+            interview = f"{base}/candidates/{candidate_id}/interview"
+            result = client.post(interview, json={
+                "revision": revision,
+                "exchanges": [{"kind": "candidate", "question": "How is the team structured?", "answer": "Small"},
+                              {"question": "What did you own?", "answer": answer}],
+            })
+            assert result.status_code == 200, result.text
+            draft = result.json()
+            assert draft["draft"]["proposed_score"] == score
+            assert client.get(base).json()["candidates"][0]["outcome"]["current_score"] == previous
+            pending_html = client.get(f"{base}/report/{candidate_id}.html").text
+            if iteration == 0:
+                assert "面试复评依据" not in pending_html
+            else:
+                assert f"76 → {previous}" in pending_html
+                assert answer not in pending_html
+            assert client.post(interview + "/publish", json={"revision": revision + 2}).status_code == 409
+            published = client.post(interview + "/publish", json={"revision": draft["revision"]})
+            assert published.status_code == 200, published.text
+            record = published.json()
+            assert record["draft"] is None and record["revision"] == revision + 2
+            assert record["confirmed"]["score"] == score
+            assert bool(record["confirmed"]["accepted_dimensions"]) == (score != 76)
+            visible = client.get("/api/history/candidate-index").json()["candidates"][0]["outcome"]
+            assert visible["current_score"] == score and visible["confirmed_at"]
+            assert client.get(base).json()["counts"][band] == 1
+            for extension in ("html", "docx"):
+                report = client.get(f"{base}/report/{candidate_id}.{extension}")
+                assert report.status_code == 200
+                body = report.text if extension == "html" else "\n".join(
+                    p.text for p in Document(io.BytesIO(report.content)).paragraphs)
+                assert f"76 → {score}" in body
+                assert "面试复评依据" in body
+                assert "What did you own?" in body
+                assert ("Interview evidence" in body) == (score != 76)
+                assert (answer in body) == (score != 76)
+            archive = client.post("/api/history/candidate-reports", json={
+                "candidates": [{"batch_id": str(batch_id), "candidate_id": str(candidate_id)}],
+                "formats": ["html", "docx"],
+            })
+            assert archive.status_code == 200
+            with ZipFile(io.BytesIO(archive.content)) as files:
+                for name in files.namelist():
+                    content = files.read(name)
+                    text = content.decode() if name.endswith(".html") else "\n".join(
+                        p.text for p in Document(io.BytesIO(content)).paragraphs)
+                    assert f"76 → {score}" in text and "面试复评依据" in text
+            previous = score
+        stale = client.post(f"{base}/candidates/{candidate_id}/interview/reassess", json={
+            "revision": 0, "exchanges": [{"question": "What changed?", "answer": "I owned the rollout."}],
+        })
+        assert stale.status_code == 409
 
 
 def test_interview_draft_requires_relevant_answer_quotes_and_bounded_scores():
@@ -381,6 +507,15 @@ def test_completed_batch_survives_session_cleanup(tmp_path, monkeypatch):
             assert after["interview_reviews"][candidate["candidate_id"]]["confirmed"]["exchanges"] == [
                 {**row, "reference": "", "matched_question": None} for row in exchanges
             ]
+            assert client.patch(f"/api/history/{sid}/status", json={"status": "completed"}).status_code == 204
+            changed = client.get(f"/api/history/{sid}").json()
+            assert (changed["status"], changed["title"], changed["note"]) == ("completed", "Reviewed", "Checked evidence")
+            follow_up_url = f"/api/history/{sid}/candidates/{pid}/follow-up"
+            assert client.put(follow_up_url, json={"status": "interviewed"}).status_code == 200
+            entries = client.get("/api/history/candidate-index").json()["candidates"]
+            indexed = next(row for row in entries if row["candidate_id"] == pid)
+            assert indexed["follow_up_status"] == "interviewed"
+            assert indexed["outcome"]["current_score"] == 95
 
             assert client.delete(f"/api/history/{sid}").status_code == 204
             assert client.get(report_url + ".html").status_code == 404

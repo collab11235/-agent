@@ -62,6 +62,10 @@ class InterviewConfirmation(BaseModel):
     dimensions: set[str] = Field(default_factory=set, max_length=30)
 
 
+class InterviewPublication(BaseModel):
+    revision: int = Field(ge=1)
+
+
 class InterviewSuggestion(BaseModel):
     name: str = Field(max_length=200)
     score: int
@@ -88,6 +92,7 @@ class InterviewDraft(BaseModel):
     original_score: int | None
     dimensions: list[InterviewDimension]
     follow_ups: list[str]
+    proposed_score: int | None = None
 
 
 class ConfirmedInterview(InterviewDraft):

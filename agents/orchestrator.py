@@ -34,8 +34,9 @@ _worker_limit = asyncio.Semaphore(max(1, settings.MAX_CONCURRENCY))
 _progress: dict[str, dict[str, dict]] = {}
 
 
-def create_session(jd_hash: str, total_files: int, theme_title: str = "通用简历分析", role_title: str = "") -> str:
-    session_id = str(uuid.uuid4())
+def create_session(jd_hash: str, total_files: int, theme_title: str = "通用简历分析", role_title: str = "",
+                   *, session_id: str | None = None) -> str:
+    session_id = session_id or str(uuid.uuid4())
     _sessions[session_id] = SessionInfo(
         session_id=session_id,
         jd_hash=jd_hash,
@@ -196,12 +197,6 @@ async def _process_single_resume(
         result = record.candidate
         await _publish_record(session_id, record)
 
-        if file_type != "pdf":
-            try:
-                os.unlink(file_path)
-            except OSError:
-                pass
-
         logger.info("resume_processing_done", file=file_name, stage=result.stage, score=result.score)
         return record
 
@@ -282,6 +277,8 @@ async def run_pipeline(
     # ── Deduplicate by SHA-256 hash ───────────────────────────────────────────
     seen_hashes: dict[str, str] = {}   # hash → first file_name
     unique_files: list[tuple[str, str, str, str]] = []  # (path, name, type, hash)
+    original_paths: dict[str, str] = {}
+    duplicate_paths: list[str] = []
     skipped = 0
 
     for file_path, file_name, file_type in files:
@@ -300,6 +297,7 @@ async def run_pipeline(
             dup_record = ProcessedCandidateRecord(
                 candidate=CandidateResult(
                     candidate_id=str(uuid.uuid4()),
+                    resume_fingerprint=file_hash,
                     file_name=file_name,
                     stage="skipped",
                     error=f"与「{original}」重复，已跳过",
@@ -307,12 +305,10 @@ async def run_pipeline(
                     screening_reason=f"与「{original}」重复，已跳过",
                 ),
             )
+            original_paths[dup_record.candidate.candidate_id] = file_path
+            duplicate_paths.append(file_path)
             await _publish_record(session_id, dup_record)
             skipped += 1
-            try:
-                os.unlink(file_path)
-            except OSError:
-                pass
             logger.warning("duplicate_file_skipped", file=file_name, original=original)
         else:
             seen_hashes[file_hash] = file_name
@@ -335,12 +331,14 @@ async def run_pipeline(
     # Run all resumes with bounded concurrency
     completed_results = await asyncio.gather(*tasks, return_exceptions=True)
 
-    for (_, file_name, _, _), candidate_id, res in zip(unique_files, candidate_ids, completed_results):
-        if isinstance(res, Exception):
+    for (file_path, file_name, file_type, file_hash), candidate_id, res in zip(unique_files, candidate_ids, completed_results):
+        if file_type == "pdf" or isinstance(res, BaseException) or res.candidate.stage in {"error", "skipped"}:
+            original_paths[candidate_id] = file_path
+        if isinstance(res, BaseException):
             logger.error("task_exception", session_id=session_id, error=str(res))
             if _progress[session_id][candidate_id]["stage"] not in {"done", "review", "filtered", "error"}:
                 await _publish_record(session_id, ProcessedCandidateRecord(candidate=CandidateResult(
-                    candidate_id=candidate_id, file_name=file_name, stage="error",
+                    candidate_id=candidate_id, file_name=file_name, stage="error", resume_fingerprint=file_hash,
                     error="处理简历时出错，请重试。", screening_outcome="error",
                 )))
     if settings.DATABASE_URL:
@@ -348,11 +346,16 @@ async def run_pipeline(
             await asyncio.to_thread(
                 save_batch, session, get_results(session_id), configuration_snapshot or {},
                 round(monotonic() - started, 2),
-                {candidate_id: preview["file_path"] for candidate_id, preview in _previews.get(session_id, {}).items()},
+                original_paths,
             )
             session.history_saved = True
         except Exception as exc:
             logger.error("history_save_failed", session_id=session_id, error_type=type(exc).__name__)
+    for path in duplicate_paths + [path for path, _, kind, _ in unique_files if kind != "pdf"]:
+        try:
+            os.unlink(path)
+        except OSError:
+            logger.warning("resume_temporary_file_cleanup_failed", session_id=session_id)
     session.status = "done"
 
     await manager.send(session_id, {

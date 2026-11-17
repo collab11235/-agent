@@ -2,7 +2,7 @@ import asyncio
 import json
 import re
 from datetime import datetime, timezone
-from io import BytesIO
+from tempfile import SpooledTemporaryFile
 from typing import Literal
 from urllib.parse import quote
 from uuid import UUID
@@ -10,8 +10,9 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 import psycopg
 from fastapi import APIRouter, HTTPException, Response
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
+from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from agents.interview_import import (
@@ -29,27 +30,45 @@ from models.interview import (
     MAX_TRANSCRIPT_TURNS_FOR_MODEL,
     ConfirmedInterview,
     InterviewConfirmation,
+    InterviewDraft,
     InterviewGeneration,
     InterviewImport,
     InterviewImportModelOutput,
     InterviewImportPreview,
     InterviewModelOutput,
+    InterviewPublication,
     InterviewRecord,
 )
 from models.schemas import CandidateResult
 from server.export.analysis import html_report, word_report
-from server.history_view import batch_group, history_candidates, outcome_counts
-from server.storage import history
+from server.history_view import batch_group, current_outcome, history_candidates, outcome_counts
+from server.storage import configuration, history
 
 router = APIRouter(prefix="/api/history", tags=["history"])
 ReportFormat = Literal["html", "docx"]
+ArchiveFormat = Literal["html", "docx", "pdf"]
+BatchStatus = Literal["pending", "in_progress", "reviewed", "completed", "archived"]
 REPORT_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"}
 
 
 class BatchEdit(BaseModel):
     title: str = Field(min_length=1, max_length=150)
-    status: Literal["pending", "reviewed", "archived"]
+    status: BatchStatus
     note: str = Field(default="", max_length=1500)
+
+
+class BatchStatusEdit(BaseModel):
+    status: BatchStatus
+
+
+class CandidateFollowUp(BaseModel):
+    status: Literal["awaiting_interview", "interviewed", "reviewed"]
+
+
+class JobBoardSettings(BaseModel):
+    display_name: str = Field(max_length=150)
+    status: Literal["open", "paused", "closed"] = "open"
+    hidden: bool = False
 
 
 class QuestionReview(BaseModel):
@@ -65,7 +84,7 @@ class CandidateReview(BaseModel):
 
 class ReportDownload(BaseModel):
     candidate_ids: set[UUID] = Field(min_length=1)
-    formats: set[ReportFormat] = Field(min_length=1)
+    formats: set[ArchiveFormat] = Field(min_length=1)
 
 
 class CandidateReportRef(BaseModel):
@@ -75,7 +94,7 @@ class CandidateReportRef(BaseModel):
 
 class CrossBatchDownload(BaseModel):
     candidates: list[CandidateReportRef] = Field(min_length=1)
-    formats: set[ReportFormat] = Field(min_length=1)
+    formats: set[ArchiveFormat] = Field(min_length=1)
 
 
 def _access(operation, *args):
@@ -92,18 +111,37 @@ def list_history():
     return _access(history.list_batches)
 
 
+@router.get("/job-board")
+def read_job_board(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return {"settings": _access(configuration.load_all, "history_job_board")}
+
+
+@router.put("/job-board", status_code=204)
+def update_job_board(job: str, update: JobBoardSettings):
+    if not job.strip() or not update.display_name.strip():
+        raise HTTPException(422, "请填写岗位名称。")
+    data = {**update.model_dump(), "display_name": update.display_name.strip()}
+    _access(configuration.write, "history_job_board", job.strip().lower(), data)
+
+
 @router.get("/candidate-index")
 def candidate_index():
     entries = []
     for row in _access(history.list_candidate_batches):
         group = batch_group(row)
+        configuration_snapshot = row.get("configuration") or {}
         for candidate in history_candidates(row):
             entries.append({
                 **group, "batch_id": row["id"], "batch_title": row["title"], "created_at": row["created_at"],
                 **{key: candidate.get(key) for key in (
-                    "candidate_id", "name", "file_name", "outcome", "has_report", "resume_fingerprint",
+                    "candidate_id", "name", "file_name", "outcome", "has_report", "resume_fingerprint", "stage", "screening_outcome",
                 )},
                 "has_original_pdf": bool(candidate.get("has_original_pdf")),
+                "has_retry_original": bool(candidate.get("has_retry_original") or candidate.get("has_original_pdf")),
+                "has_retry_configuration": all(configuration_snapshot.get(key)
+                                               for key in ("job", "job_description", "scoring_schema")),
+                "follow_up_status": (row.get("candidate_follow_up") or {}).get(candidate["candidate_id"], "awaiting_interview"),
             })
     return {"candidates": entries}
 
@@ -143,6 +181,19 @@ def edit_batch(key: UUID, edit: BatchEdit):
 def remove_batch(key: UUID):
     if not _access(history.delete_batch, key):
         raise HTTPException(404, "找不到该分析批次。")
+
+
+@router.patch("/{key}/status", status_code=204)
+def edit_batch_status(key: UUID, edit: BatchStatusEdit):
+    if not _access(history.update_batch, key, edit.model_dump()):
+        raise HTTPException(404, "找不到该分析批次。")
+
+
+@router.put("/{key}/candidates/{candidate_id}/follow-up", response_model=CandidateFollowUp)
+def edit_candidate_follow_up(key: UUID, candidate_id: UUID, edit: CandidateFollowUp):
+    if not _access(history.save_candidate_follow_up, key, candidate_id, edit.status):
+        raise HTTPException(404, "找不到该候选人。")
+    return edit
 
 
 @router.put("/{key}/candidates/{candidate_id}/review", response_model=CandidateReview)
@@ -231,6 +282,15 @@ async def preview_interview_import(key: UUID, candidate_id: UUID, request: Inter
 
 @router.post("/{key}/candidates/{candidate_id}/interview", response_model=InterviewRecord)
 async def generate_interview(key: UUID, candidate_id: UUID, request: InterviewGeneration):
+    return await _generate_interview(key, candidate_id, request, apply=False)
+
+
+@router.post("/{key}/candidates/{candidate_id}/interview/reassess", response_model=InterviewRecord)
+async def reassess_interview(key: UUID, candidate_id: UUID, request: InterviewGeneration):
+    return await _generate_interview(key, candidate_id, request, apply=True)
+
+
+async def _generate_interview(key: UUID, candidate_id: UUID, request: InterviewGeneration, *, apply: bool):
     batch, analysis, record = await run_in_threadpool(_interview_context, key, candidate_id, request.revision)
     if not analysis or not analysis.rubric:
         raise HTTPException(422, "该历史报告没有岗位评分标准，无法复评。")
@@ -257,7 +317,7 @@ async def generate_interview(key: UUID, candidate_id: UUID, request: InterviewGe
         async with asyncio.timeout(90):
             with use_model_config(config):
                 raw = await invoke_with_retry(build_chain("interview_reassessment", InterviewModelOutput), {
-                    "job_json": json.dumps({"role": batch["role"], "jd": batch["configuration"].get("job_description", "")},
+                    "job_json": json.dumps({"role": batch["role"], "jd": (batch.get("configuration") or {}).get("job_description", "")},
                                            ensure_ascii=False),
                     "rubric_json": json.dumps(rubric, ensure_ascii=False),
                     "exchanges_json": json.dumps(exchanges, ensure_ascii=False),
@@ -265,7 +325,13 @@ async def generate_interview(key: UUID, candidate_id: UUID, request: InterviewGe
         output = InterviewModelOutput.model_validate(raw)
     except Exception:
         raise HTTPException(502, "生成面试复评失败，请检查模型配置后重试。") from None
-    record.draft = interview_draft(analysis, request.exchanges, output)
+    draft = interview_draft(analysis, request.exchanges, output)
+    confirmed = _prepare_publication(batch, candidate_id, draft)
+    if apply:
+        record.confirmed = confirmed
+        record.draft = None
+    else:
+        record.draft = draft.model_copy(update={"proposed_score": confirmed.score, "original_score": confirmed.original_score})
     return await run_in_threadpool(_save_interview, key, candidate_id, record)
 
 
@@ -275,22 +341,44 @@ def confirm_interview(key: UUID, candidate_id: UUID, request: InterviewConfirmat
     draft = record.draft
     if draft is None:
         raise HTTPException(409, "请先生成面试复评。")
+    record.confirmed = _apply_interview(draft, request.dimensions)
+    record.draft = None
+    return _save_interview(key, candidate_id, record)
+
+
+@router.post("/{key}/candidates/{candidate_id}/interview/publish", response_model=InterviewRecord)
+def publish_interview(key: UUID, candidate_id: UUID, request: InterviewPublication):
+    batch, _, record = _interview_context(key, candidate_id, request.revision)
+    if record.draft is None:
+        raise HTTPException(409, "请先生成面试复评。")
+    record.confirmed = _prepare_publication(batch, candidate_id, record.draft)
+    record.draft = None
+    return _save_interview(key, candidate_id, record)
+
+
+def _prepare_publication(batch: dict, candidate_id: UUID, draft: InterviewDraft) -> ConfirmedInterview:
+    accepted = {row.name for row in draft.dimensions if row.suggestion is not None
+                and row.original_score is not None and row.suggestion.score != row.original_score}
+    confirmed = _apply_interview(draft, accepted)
+    candidate = next(row for row in batch["candidates"] if row["candidate_id"] == str(candidate_id))
+    outcome = current_outcome(candidate, confirmed.model_dump(mode="json"), score_lines=batch["score_lines"])
+    return confirmed.model_copy(update={"score": outcome.current_score, "original_score": outcome.initial_score,
+                                        "proposed_score": outcome.current_score})
+
+
+def _apply_interview(draft: InterviewDraft, dimensions: set[str]) -> ConfirmedInterview:
     eligible = {
         row.name: row.suggestion.score - row.original_score
         for row in draft.dimensions if row.suggestion is not None and row.original_score is not None
     }
-    if request.dimensions - eligible.keys():
+    if dimensions - eligible.keys():
         raise HTTPException(422, "只能确认当前草稿中有回答证据的维度。")
     base = draft.original_score
-    if base is None and analysis.match_summary:
-        base = analysis.match_summary.evidence_score
-    record.confirmed = ConfirmedInterview(
-        **{**draft.model_dump(), "original_score": base}, accepted_dimensions=sorted(request.dimensions),
-        score=None if base is None else base + sum(eligible[name] for name in request.dimensions),
+    return ConfirmedInterview(
+        **draft.model_dump(), accepted_dimensions=sorted(dimensions),
+        score=None if base is None else base + sum(eligible[name] for name in dimensions),
         confirmed_at=datetime.now(timezone.utc).isoformat(),
     )
-    record.draft = None
-    return _save_interview(key, candidate_id, record)
 
 
 @router.get("/{key}/report/{candidate_id}.{format}")
@@ -298,12 +386,13 @@ def report(key: UUID, candidate_id: UUID, format: ReportFormat):
     row = read_batch(key)
     candidate = next((c for c in row["candidates"] if c["candidate_id"] == str(candidate_id)), None)
     model = _saved_report(candidate)
+    interview = _report_interview(row, str(candidate_id))
     headers = REPORT_HEADERS.copy()
     if format == "html":
         headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
-        return HTMLResponse(html_report(model, row["theme"], row["role"]), headers=headers)
+        return HTMLResponse(html_report(model, row["theme"], row["role"], reassessment=interview), headers=headers)
     headers["Content-Disposition"] = 'attachment; filename="hopewise-resume-report.docx"'
-    return Response(word_report(model, row["theme"], row["role"]), headers=headers,
+    return Response(word_report(model, row["theme"], row["role"], reassessment=interview), headers=headers,
                     media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
 
 
@@ -331,21 +420,57 @@ def download_cross_batch_reports(download: CrossBatchDownload):
             batches[ref.batch_id] = read_batch(ref.batch_id)
         batch = batches[ref.batch_id]
         candidate = next((row for row in batch["candidates"] if row["candidate_id"] == str(ref.candidate_id)), None)
+        if candidate is None:
+            raise HTTPException(404, "所选候选人不在该分析批次中。")
         selected.append((candidate, batch))
     return _download_archive(selected, download.formats, "resume-reports-cross-batch")
 
 
 def _download_archive(selected, formats, name):
-    buffer = BytesIO()
-    with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
-        for index, (row, batch) in enumerate(selected, start=1):
-            candidate = _saved_report(row)
-            label = candidate.name or re.sub(r"\.[^.]+$", "", candidate.file_name)
-            safe_label = re.sub(r"[^\w .-]", "_", label)[:55].strip(" .") or "candidate"
-            filename = f"{index:02d}-{safe_label}"
-            if "html" in formats:
-                archive.writestr(f"{filename}.html", html_report(candidate, batch["theme"], batch["role"]))
-            if "docx" in formats:
-                archive.writestr(f"{filename}.docx", word_report(candidate, batch["theme"], batch["role"]))
-    headers = {**REPORT_HEADERS, "Content-Disposition": f'attachment; filename="{name}.zip"'}
-    return Response(buffer.getvalue(), headers=headers, media_type="application/zip")
+    buffer = SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
+    wants_report = bool(formats.intersection({"html", "docx"}))
+    try:
+        with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+            for index, (row, batch) in enumerate(selected, start=1):
+                analysis = row.get("analysis")
+                has_report = isinstance(analysis, dict) and analysis.get("report") is not None
+                if wants_report and (has_report or "pdf" not in formats):
+                    candidate = _saved_report(row)
+                    interview = _report_interview(batch, candidate.candidate_id)
+                    label = candidate.name or re.sub(r"\.[^.]+$", "", candidate.file_name)
+                    filename = _archive_filename(index, label, 55)
+                    if "html" in formats:
+                        archive.writestr(f"{filename}.html", html_report(candidate, batch["theme"], batch["role"], reassessment=interview))
+                    if "docx" in formats:
+                        archive.writestr(f"{filename}.docx", word_report(candidate, batch["theme"], batch["role"], reassessment=interview))
+                if "pdf" in formats and row.get("has_original_pdf"):
+                    original = _access(history.get_original_pdf, UUID(batch["id"]), UUID(row["candidate_id"]))
+                    if original:
+                        original_name, content = original
+                        stem = re.sub(r"\.pdf$", "", original_name, flags=re.IGNORECASE)
+                        archive.writestr(f"{_archive_filename(index, stem, 150)}.pdf", content)
+            if not archive.namelist():
+                raise HTTPException(404, "所选候选人没有可下载的文件。")
+        headers = {**REPORT_HEADERS, "Content-Disposition": f'attachment; filename="{name}.zip"',
+                   "Content-Length": str(buffer.tell())}
+        buffer.seek(0)
+        return StreamingResponse(iter(lambda: buffer.read(64 * 1024), b""), headers=headers,
+                                 media_type="application/zip", background=BackgroundTask(buffer.close))
+    except BaseException:
+        buffer.close()
+        raise
+
+
+def _archive_filename(index, label, limit):
+    safe_label = re.sub(r"[^\w .-]", "_", label)[:limit].strip(" .") or "candidate"
+    return f"{index:02d}-{safe_label}"
+
+
+def _report_interview(batch: dict, candidate_id: str) -> ConfirmedInterview | None:
+    confirmed = (batch.get("interview_reviews") or {}).get(candidate_id, {}).get("confirmed")
+    if not confirmed:
+        return None
+    try:
+        return ConfirmedInterview.model_validate(confirmed)
+    except ValidationError:
+        return None

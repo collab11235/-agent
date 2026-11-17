@@ -1,23 +1,19 @@
 import { useEffect, useState } from 'react'
-import { Header, WorkSteps } from './components/Header'
+import { Header } from './components/Header'
 import { JobDescriptionForm } from './components/JobDescriptionForm'
 import { ResumeUpload } from './components/ResumeUpload'
-import { ProgressDashboard } from './components/ProgressDashboard'
-import { ResultsTable } from './components/ResultsTable'
-import { ExportButton } from './components/ExportButton'
+import { AnalysisTasks } from './components/AnalysisTasks'
 import { Settings } from './components/Settings'
 import { HistoryDashboard } from './components/HistoryDashboard'
-import { closeResumeSession, getSavedJob, listSavedJobs } from './api/client'
+import { getSavedJob, listSavedJobs } from './api/client'
 import type {
-  AppStep,
-  CandidateProgress,
   JDStructured,
   ScoringSchema,
   SavedJobSummary,
 } from './types'
 
 export default function App() {
-  const [step, setStep] = useState<AppStep>('jd')
+  const [step, setStep] = useState<'jd' | 'upload'>('jd')
   const [tab, setTab] = useState<'resume' | 'job' | 'history' | 'settings'>('resume')
   const [saved, setSaved] = useState<SavedJobSummary[]>([])
   const [jobFocus, setJobFocus] = useState('')
@@ -26,16 +22,14 @@ export default function App() {
   const [savedJobName, setSavedJobName] = useState('')
   const [loadError, setLoadError] = useState('')
   const [loadingJob, setLoadingJob] = useState(false)
-  const [skipped, setSkipped] = useState<string[]>([])
   const [jdText, setJdText] = useState('')
   const [jdStructured, setJdStructured] = useState<JDStructured | null>(null)
   const [scoringSchema, setScoringSchema] = useState<ScoringSchema | null>(null)
-  const [sessionId, setSessionId] = useState<string | null>(null)
-  const [totalFiles, setTotalFiles] = useState(0)
-  const [candidates, setCandidates] = useState<CandidateProgress[]>([])
-  const [closingSession, setClosingSession] = useState(false)
-  const [startedAt, setStartedAt] = useState(0)
-  const [historySaved, setHistorySaved] = useState(false)
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null)
+  const [submission, setSubmission] = useState<{ id: string; total: number; skipped: string[] } | null>(null)
+  const [uploadError, setUploadError] = useState('')
+  const [historyTarget, setHistoryTarget] = useState({ batch: '', revision: 0 })
+  const [taskPanelOpen, setTaskPanelOpen] = useState(false)
 
   useEffect(() => {
     if (tab === 'resume') void listSavedJobs().then(setSaved).catch(() => setLoadError('岗位列表暂不可用。'))
@@ -60,52 +54,22 @@ export default function App() {
     setStep('upload')
   }
 
-  const handleProcessingStarted = (sid: string, total: number, skippedFiles: string[]) => {
-    setStartedAt(Date.now())
-    setHistorySaved(false)
-    setSessionId(sid)
-    setTotalFiles(total)
-    setSkipped(skippedFiles)
-    setStep('processing')
-  }
-
-  const handleComplete = (finishedCandidates: CandidateProgress[], savedToHistory: boolean) => {
-    setCandidates(finishedCandidates)
-    setHistorySaved(savedToHistory)
-    setStep('results')
-  }
-
   const resetSearchState = () => {
     setStep('jd')
-    setCandidates([])
     setJdText('')
     setJdStructured(null)
     setScoringSchema(null)
-    setSessionId(null)
-    setTotalFiles(0)
     setSavedJobName('')
     setJobFocus('')
     setJobHardGates([])
     setOverrideHardGates(false)
   }
 
-  const handleNewSearch = async () => {
-    const activeSessionId = sessionId
-    if (activeSessionId && !historySaved && !window.confirm('本次结果未保存到历史看板。结束筛选后将无法打开当前报告，仍要开始新一轮？')) return
-    setClosingSession(true)
-    try {
-      if (activeSessionId) {
-        await closeResumeSession(activeSessionId)
-      }
-    } catch (error) {
-      console.error('结束筛选会话失败', error)
-    } finally {
-      resetSearchState()
-      setClosingSession(false)
-    }
+  function openHistory(batch = '') {
+    setHistoryTarget(current => ({ batch, revision: current.revision + 1 }))
+    setTaskPanelOpen(false)
+    setTab('history')
   }
-
-  const activeStep = step === 'processing' ? 1 : step === 'results' ? 2 : 0
 
   return (
     <div className="min-h-screen flex flex-col bg-gray-50">
@@ -114,8 +78,11 @@ export default function App() {
         <div className="max-w-6xl mx-auto flex flex-wrap gap-4 sm:gap-7 px-4 sm:px-6">
           {([['resume', '分析工作台'], ['job', '岗位解析'], ['history', '历史看板'], ['settings', '设置']] as const).map(([key, label]) =>
             <button key={key} type="button" aria-current={tab === key ? 'page' : undefined}
-              disabled={step === 'processing'} onClick={() => setTab(key)}
+              onClick={() => key === 'history' ? openHistory() : setTab(key)}
               className={`border-b-[3px] py-3 text-sm font-semibold whitespace-nowrap disabled:opacity-50 ${tab === key ? 'border-blue-700 text-blue-800' : 'border-transparent text-slate-600 hover:text-blue-800'}`}>{label}</button>)}
+          <AnalysisTasks open={taskPanelOpen} onOpenChange={setTaskPanelOpen} uploadProgress={uploadProgress}
+            submissionId={submission?.id} onView={openHistory} />
+
         </div>
       </nav>
 
@@ -129,9 +96,18 @@ export default function App() {
         {tab === 'resume' && <section className="work-page pb-4">
           <h1 className="work-title">分析工作台</h1>
           <p className="work-muted mt-1">选择岗位，上传简历并查看分析结果。</p>
-          <WorkSteps current={activeStep} />
+          {submission && <div role="status" className="mt-4 flex flex-wrap items-center gap-3 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">
+            <strong>已提交 {submission.total} 份简历</strong>
+            {submission.skipped.length > 0 && <span>上传时跳过 {submission.skipped.length} 份（{submission.skipped.join('、')}）</span>}
+            <button type="button" className="work-button" onClick={() => setTaskPanelOpen(true)}>查看任务</button>
+            <button type="button" className="work-button" disabled={uploadProgress !== null} onClick={() => {
+              setSubmission(null)
+              resetSearchState()
+            }}>继续提交</button>
+          </div>}
         </section>}
-        {tab === 'history' && <HistoryDashboard />}
+        {uploadError && tab !== 'resume' && <p role="alert" className="work-page py-2 text-red-700">{uploadError}</p>}
+        {tab === 'history' && <HistoryDashboard key={historyTarget.revision} initialBatch={historyTarget.batch} />}
         {tab === 'settings' && <Settings />}
         <div hidden={tab !== 'job'}>
           <JobDescriptionForm
@@ -139,7 +115,7 @@ export default function App() {
             onProceed={handleProceedToUpload}
           />
         </div>
-        {tab === 'resume' && (step === 'jd' || step === 'upload') && (
+        {tab === 'resume' && (
           <section className="work-page py-0">
             <div className="work-card space-y-3">
               <div className="flex justify-between items-center gap-3"><h2 className="work-heading">本次分析</h2>
@@ -148,7 +124,7 @@ export default function App() {
               <div className="grid sm:grid-cols-2 gap-3">
               <label className="block font-semibold">输入或选择岗位描述
                 <select className="mt-1 block w-full rounded-lg border p-2 text-sm"
-                  value={savedJobName} disabled={loadingJob}
+                  value={savedJobName} disabled={loadingJob || uploadProgress !== null}
                   onChange={async e => {
                     const name = e.target.value
                     setLoadError('')
@@ -176,7 +152,8 @@ export default function App() {
           </section>
         )}
 
-        {tab === 'resume' && step === 'upload' && jdStructured && scoringSchema && (
+        {step === 'upload' && jdStructured && scoringSchema && (
+          <div hidden={tab !== 'resume'}>
           <ResumeUpload
             key={savedJobName || jdText}
             jdText={jdText}
@@ -186,53 +163,14 @@ export default function App() {
             overrideHardGates={overrideHardGates}
             savedJobName={savedJobName}
             onBack={() => setTab('job')}
-            onProcessingStarted={handleProcessingStarted}
+            uploading={uploadProgress !== null}
+            onUploadProgress={progress => {
+              if (progress === 0) setUploadError('')
+              setUploadProgress(progress)
+            }}
+            onProcessingStarted={(id, total, skipped) => setSubmission({ id, total, skipped })}
+            onUploadFailed={setUploadError}
           />
-        )}
-
-        {step === 'processing' && sessionId && (
-          <ProgressDashboard
-            sessionId={sessionId}
-            totalFiles={totalFiles}
-            startedAt={startedAt}
-            onComplete={handleComplete}
-          />
-        )}
-
-        {tab === 'resume' && step === 'results' && (
-          <div>
-            {/* Action bar */}
-            <div className="border-b border-gray-200 bg-white shadow-sm">
-              <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-4">
-                <div className="text-sm text-gray-600">
-                  <span className="font-semibold text-gray-900">
-                    {candidates.filter(c => c.stage === 'done').length}
-                  </span>{' '}
-                  位候选人已完成评分 ·{' '}
-                  <span className="font-medium text-brand-600">{jdStructured?.role_title}</span>
-                </div>
-                <div className="flex flex-wrap gap-3">
-                  {historySaved && <button className="work-button" onClick={() => setTab('history')}>在看板查看</button>}
-                  <button
-                    onClick={() => { void handleNewSearch() }}
-                    disabled={closingSession}
-                    className="px-4 py-2 rounded-xl border border-gray-200 text-sm text-gray-600 hover:border-brand-300 hover:text-brand-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {closingSession ? '正在结束本次筛选…' : '开始新一轮筛选'}
-                  </button>
-                  {sessionId && (
-                    <ExportButton
-                      sessionId={sessionId}
-                      count={candidates.length}
-                    />
-                  )}
-                </div>
-              </div>
-            </div>
-            {!historySaved && <p role="status" className="work-page py-2 text-amber-900 text-sm">这批报告暂未写入历史。开始新一轮前，可先下载需要的报告。</p>}
-
-            {skipped.length > 0 && <p className="max-w-7xl mx-auto p-4 text-sm text-amber-800">上传时跳过 {skipped.length} 份：{skipped.join('、')}</p>}
-            <ResultsTable candidates={candidates} sessionId={sessionId || ''} historySaved={historySaved} />
           </div>
         )}
       </main>

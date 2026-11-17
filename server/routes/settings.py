@@ -184,7 +184,17 @@ async def test_model(request: Request) -> dict[str, bool]:
     config = _candidate(await _draft(request))
     try:
         async with asyncio.timeout(15):
-            await probe_model(config)
+            for attempt in range(2):
+                try:
+                    await probe_model(config)
+                    break
+                except (APIConnectionError, TimeoutError, ValueError):
+                    if attempt:
+                        raise
+                except APIStatusError as error:
+                    if attempt or (error.status_code < 500 and error.status_code != 429):
+                        raise
+                await asyncio.sleep(.35)
     except APIStatusError as error:
         messages = {
             401: "模型服务拒绝了 API 密钥。",
@@ -193,6 +203,8 @@ async def test_model(request: Request) -> dict[str, bool]:
             429: "模型服务暂时限流或额度不足。",
         }
         raise HTTPException(502, messages.get(error.status_code, "模型服务拒绝了测试请求。")) from None
+    except (APIConnectionError, TimeoutError):
+        raise HTTPException(502, "无法连接模型服务，请检查模型地址、本机网络或代理设置后重试。") from None
     except Exception:
         raise HTTPException(502, "模型连接测试失败，请检查模型地址、名称以及 JSON 输出支持。") from None
     return {"ok": True}

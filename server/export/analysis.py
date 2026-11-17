@@ -8,6 +8,7 @@ from docx.shared import Pt, RGBColor
 
 from agents.interview_review import REQUIREMENT_LABELS
 from agents.match_summary import MATCH_LABELS
+from models.interview import ConfirmedInterview
 from models.report_presentation import QUESTION_SOURCES, group_questions, question_follow_ups, question_details
 from models.schemas import CandidateResult, DimensionScore, EvaluationResult, InterviewQuestion, ProjectMatch, ScoringDimension
 from server.history_view import LABELS
@@ -167,7 +168,38 @@ def _question_html(group: list[tuple[str, InterviewQuestion]], preview_url: str)
             f'<p class="first-question">{escape(first.question)}</p>{branches}{details}</article>')
 
 
-def html_report(candidate: CandidateResult, theme: str, role: str = "", preview_url: str = "") -> str:
+def _interview_adjustments(review: ConfirmedInterview):
+    accepted = set(review.accepted_dimensions)
+    changes = {}
+    for row in review.dimensions:
+        suggestion = row.suggestion
+        if (row.name in accepted and row.original_score is not None and suggestion
+                and row.original_score != suggestion.score):
+            changes.setdefault(suggestion.exchange_index, []).append(
+                (row.label, suggestion.score - row.original_score, suggestion.reason, suggestion.quote))
+    gain = sum(delta for group in changes.values() for _, delta, _, _ in group if delta > 0)
+    loss = sum(-delta for group in changes.values() for _, delta, _, _ in group if delta < 0)
+    summary = f"合计加分 {gain}，扣分 {loss}。" if changes else "没有采纳可调分的新证据，保留初评分。"
+    rows = [(index, exchange.question, bool(exchange.answer), changes.get(index, []))
+            for index, exchange in enumerate(review.exchanges, 1) if exchange.kind == "interviewer"]
+    return summary, rows
+
+
+def _html_reassessment(review: ConfirmedInterview) -> str:
+    summary, rows = _interview_adjustments(review)
+    items = []
+    for index, question, answered, changes in rows:
+        detail = "".join(f'<p><strong class="interview-{("gain" if delta > 0 else "loss")}">'
+                         f'{escape(label)} {delta:+d} 分</strong>　{escape(reason)}</p>'
+                         f'<p class="interview-quote">回答依据：{escape(quote)}</p>'
+                         for label, delta, reason, quote in changes)
+        items.append(f'<article class="interview-item"><h3>{index}. {escape(question)}</h3>'
+                     f'{detail or ("<p>未调分。</p>" if answered else "<p>未记录实际回答。</p>")}</article>')
+    return f'<section class="candidate-overview"><h2>面试复评依据</h2><p>{escape(summary)}</p>{"".join(items)}</section>'
+
+
+def html_report(candidate: CandidateResult, theme: str, role: str = "", preview_url: str = "",
+                *, reassessment: ConfirmedInterview | None = None) -> str:
     analysis = candidate.analysis
     assert analysis and analysis.report
     rating, tone = report_rating(analysis)
@@ -293,7 +325,9 @@ def html_report(candidate: CandidateResult, theme: str, role: str = "", preview_
     source_label = source_labels.get(analysis.analysis_source or "", "")
     source_note = f'<p class="score-note">{source_label}</p>' if source_label else ''
     interview = _report_appendix("面试提问与追问", f'<div class="question-grid">{questions or "<p>暂无面试问题。</p>"}</div>')
-    detail_sections = projects_html + matching_html + scores_html + interview + checks_html
+    review_html = _html_reassessment(reassessment) if reassessment else ""
+    detail_sections = matching_html + review_html + projects_html + scores_html + interview + checks_html if reassessment else (
+        projects_html + matching_html + scores_html + interview + checks_html)
     hero = f"""
 <div class="overview">
 <header class="hero"><div><p class="eyebrow">{escape(' · '.join(part for part in (role, theme) if part))}</p><h1>{name}</h1>
@@ -308,6 +342,9 @@ def html_report(candidate: CandidateResult, theme: str, role: str = "", preview_
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>简历分析 Agent · 候选人报告</title>
 <style>
+.interview-item{border:1px solid #d9e5e3;border-radius:10px;padding:10px 13px;margin-top:9px;background:#f8fbfa}
+.interview-item h3{font-size:15px}.interview-gain{color:#12634f}.interview-loss{color:#9c3727}
+.interview-quote{font-size:13px;color:#52686a}
 *{box-sizing:border-box}body{margin:0;background:#f1f4f5;color:#223437;font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif}
 main{max-width:1120px;margin:auto;padding:30px 24px 54px}h1,h2,h3,p{margin:0;overflow-wrap:anywhere}
 .hero{display:flex;align-items:center;justify-content:space-between;gap:24px;background:#173d3d;color:white;border-radius:19px;padding:26px 30px}
@@ -365,7 +402,8 @@ summary{cursor:pointer;font-weight:650;color:#22675b}summary:focus-visible{outli
 """ + hero + "</main></html>"
 
 
-def word_report(candidate: CandidateResult, theme: str, role: str = "") -> bytes:
+def word_report(candidate: CandidateResult, theme: str, role: str = "",
+                *, reassessment: ConfirmedInterview | None = None) -> bytes:
     doc = Document()
     for name in ("Normal", "Title", "Heading 1", "Heading 2"):
         style = doc.styles[name]
@@ -395,6 +433,17 @@ def word_report(candidate: CandidateResult, theme: str, role: str = "") -> bytes
     if current and current.confirmed_at and current.current_score is not None:
         initial = current.initial_score if current.initial_score is not None else "—"
         doc.add_paragraph(_xml_text(f"已确认复评 {initial} → {current.current_score} 分。确认时间 {current.confirmed_at}。"))
+    if reassessment:
+        summary, rows = _interview_adjustments(reassessment)
+        doc.add_heading("面试复评依据", 2)
+        doc.add_paragraph(summary)
+        for index, question, answered, changes in rows:
+            doc.add_heading(_xml_text(f"{index}. {question}"), 3)
+            for label, delta, reason, quote in changes:
+                doc.add_paragraph(_xml_text(f"{label} {delta:+d} 分　{reason}"))
+                doc.add_paragraph(_xml_text(f"回答依据：{quote}"))
+            if not changes:
+                doc.add_paragraph("未调分。" if answered else "未记录实际回答。")
         doc.add_paragraph("分项原文保留初评依据。")
     required = current.reason if current and current.confirmed_at else _required_review(analysis)
     if required:

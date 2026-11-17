@@ -8,9 +8,12 @@ import asyncio
 import hashlib
 import os
 from html import escape
+from io import BytesIO
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
+from zipfile import BadZipFile, ZipFile
 import psycopg
+from pydantic import ValidationError
 
 import json as _json
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
@@ -28,8 +31,10 @@ from models.schemas import (
 )
 from agents.analysis_theme import build_rubric
 from agents.match_summary import MATCH_LABELS
+from server import analysis_queue
 from server.export.analysis import html_report, word_report
 from server.storage.configuration import score_line_settings
+from server.storage.history import get_batch, get_original_resume
 from agents.jd_agent import parse_job_description
 from server.routes.jobs import lookup_job
 from agents.orchestrator import (
@@ -66,12 +71,15 @@ async def process_resumes(
     hard_gates_json: str | None = Form(None, max_length=5000),
     saved_job_name: str | None = Form(None),
     force_reanalysis: bool = Form(False),
+    queue: bool = Form(False),
 ):
     """
     Accepts the raw JD text + uploaded resume files.
     Parses the JD (or returns from cache), creates a session,
     streams files to disk, then launches the async pipeline.
     """
+    if queue and not settings.DATABASE_URL:
+        raise HTTPException(503, "分析任务需要历史数据库。")
     if not jd_text.strip():
         raise HTTPException(status_code=400, detail="请输入岗位描述。")
     if not files:
@@ -184,7 +192,33 @@ async def process_resumes(
     if not valid_files:
         raise HTTPException(status_code=400, detail="没有可处理的简历。请上传非空且不超过 20 MB 的 PDF 或 DOCX 文件。")
 
-    # ── Create session & launch pipeline asynchronously ───────────────────────
+    snapshot = {
+        "job_name": job_name,
+        "job_description": jd_text,
+        "job": jd_dict,
+        "interview_focus": focus,
+        "round_focus": round_focus,
+        "hard_gates": hard_gates,
+        "scoring_schema": scoring_schema_dict,
+        "score_lines": jd_dict["score_lines"],
+        "decision_policy": "custom-score-lines-v3",
+    }
+    if queue:
+        task_id = str(uuid4())
+        try:
+            await run_in_threadpool(analysis_queue.enqueue, task_id, {
+                "files": valid_files, "upload_skipped": skipped, "jd_id": jd_id,
+                "role_title": jd_structured.role_title, "job_name": job_name, "job": jd_dict,
+                "scoring_schema": scoring_schema_dict, "configuration": snapshot,
+                "force_reanalysis": force_reanalysis,
+            })
+        except psycopg.Error as exc:
+            logger.warning("analysis_queue_submit_failed", error_type=type(exc).__name__)
+            await run_in_threadpool(analysis_queue.remove_sources, valid_files)
+            raise HTTPException(503, "暂时无法加入分析队列，请重试。") from None
+        return StartProcessingResponse(session_id=task_id, total_files=len(valid_files),
+                                       skipped=skipped, message="已加入分析队列。")
+
     session_id = create_session(jd_id, len(valid_files), "", jd_structured.role_title)
     with use_model_config(model_config):
         asyncio.create_task(
@@ -194,17 +228,7 @@ async def process_resumes(
                 jd_dict,
                 scoring_schema_dict,
                 force_reanalysis=force_reanalysis,
-                configuration_snapshot={
-                    "job_name": job_name,
-                    "job_description": jd_text,
-                    "job": jd_dict,
-                    "interview_focus": focus,
-                    "round_focus": round_focus,
-                    "hard_gates": hard_gates,
-                    "scoring_schema": scoring_schema_dict,
-                    "score_lines": jd_dict["score_lines"],
-                    "decision_policy": "custom-score-lines-v3",
-                },
+                configuration_snapshot=snapshot,
             )
         )
 
@@ -225,6 +249,113 @@ async def process_resumes(
             + (f"已跳过 {len(skipped)} 份文件（{', '.join(skipped)}）。" if skipped else "")
         ),
     )
+
+
+@router.get("/queue")
+def queued_tasks(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    if not settings.DATABASE_URL:
+        return {"tasks": []}
+    try:
+        return {"tasks": analysis_queue.list_tasks()}
+    except psycopg.Error:
+        raise HTTPException(503, "分析队列暂不可用。") from None
+
+
+def _retry_file_kind(filename: str, content: bytes) -> str | None:
+    suffix = Path(filename).suffix.lower()
+    if suffix == ".pdf" and content.startswith(b"%PDF-"):
+        return "pdf"
+    if suffix == ".docx":
+        try:
+            with ZipFile(BytesIO(content)) as document:
+                document.getinfo("word/document.xml")
+                return "docx"
+        except (BadZipFile, KeyError):
+            pass
+    return None
+
+
+@router.post("/history/{batch_id}/candidates/{candidate_id}/retry", response_model=StartProcessingResponse)
+async def retry_history_resume(batch_id: UUID, candidate_id: UUID, file: UploadFile | None = File(None),
+                               force_reanalysis: bool = Form(False)):
+    if not settings.DATABASE_URL:
+        raise HTTPException(503, "分析历史暂不可用。")
+    try:
+        batch = await run_in_threadpool(get_batch, batch_id)
+        model = await run_in_threadpool(get_model_config)
+    except (psycopg.Error, ModelSettingsError):
+        raise HTTPException(503, "无法读取历史记录或模型配置，请稍后重试。") from None
+    candidate = next((row for row in (batch or {}).get("candidates", [])
+                      if row["candidate_id"] == str(candidate_id)), None)
+    if candidate is None:
+        raise HTTPException(404, "找不到该候选人的分析记录。")
+    if candidate.get("stage") not in {"error", "skipped"}:
+        raise HTTPException(409, "只能从这里重试分析失败或跳过的简历。")
+    if candidate.get("screening_outcome") == "duplicate" and not force_reanalysis:
+        raise HTTPException(409, "简历已因重复而跳过，请使用强制重新分析。")
+    if not model.has_api_key:
+        raise HTTPException(422, "请先在设置中配置模型 API。")
+    config = batch.get("configuration") or {}
+    jd = config.get("job_description")
+    job = config.get("job")
+    try:
+        rubric = build_rubric(ScoringSchema.model_validate(config.get("scoring_schema")), AnalysisTheme()).model_dump()
+        if not isinstance(jd, str) or not jd.strip() or not isinstance(job, dict) or not job:
+            raise ValueError
+    except (ValidationError, ValueError):
+        raise HTTPException(422, "原记录没有完整的岗位评分配置，请在分析工作台选择岗位后重新提交。") from None
+
+    if file:
+        filename = file.filename or candidate["file_name"]
+        content = await file.read(MAX_FILE_SIZE + 1)
+    else:
+        try:
+            original = await run_in_threadpool(get_original_resume, batch_id, candidate_id)
+        except psycopg.Error:
+            raise HTTPException(503, "原始简历暂不可用。") from None
+        if not original:
+            raise HTTPException(422, "原始简历未保存，请补传这一份。")
+        filename, content = original
+    if not content or len(content) > MAX_FILE_SIZE:
+        raise HTTPException(422, "请提交不超过 20 MB 的非空简历。")
+    kind = _retry_file_kind(filename, content)
+    if not kind:
+        raise HTTPException(422, "请选择有效的 PDF 或 DOCX 文件。")
+    fingerprint = candidate.get("resume_fingerprint")
+    if fingerprint and hashlib.sha256(content).hexdigest() != fingerprint:
+        raise HTTPException(422, "补传的文件与原记录不一致，请选择原来那份简历。")
+
+    os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
+    path = await save_upload_to_temp(content, suffix="." + kind)
+    task_id = str(uuid4())
+    files = [(path, filename, kind)]
+    try:
+        queued = await run_in_threadpool(analysis_queue.enqueue, task_id, {
+            "files": files, "upload_skipped": [], "jd_id": hashlib.sha256(jd.strip().encode()).hexdigest(),
+            "job_name": config.get("job_name") or batch["role"], "role_title": batch["role"],
+            "job": job, "scoring_schema": rubric, "configuration": config, "force_reanalysis": True,
+            "retry_source": f"{batch_id}/{candidate_id}",
+        })
+    except psycopg.Error:
+        await run_in_threadpool(analysis_queue.remove_sources, files)
+        raise HTTPException(503, "暂时无法加入分析队列，请重试。") from None
+    if not queued:
+        await run_in_threadpool(analysis_queue.remove_sources, files)
+        raise HTTPException(409, "这份简历已在排队或分析中，请在「分析任务」查看。")
+    return StartProcessingResponse(session_id=task_id, total_files=1, skipped=[], message="已加入分析队列。")
+
+
+@router.post("/queue/{task_id}/retry")
+def retry_queued_task(task_id: UUID):
+    if not settings.DATABASE_URL:
+        raise HTTPException(503, "分析队列暂不可用。")
+    try:
+        if not analysis_queue.retry_task(task_id):
+            raise HTTPException(409, "任务当前不能重试，请刷新任务列表。")
+    except psycopg.Error:
+        raise HTTPException(503, "分析队列暂不可用。") from None
+    return {"message": "已重新加入分析队列。"}
 
 
 @router.get("/results/{session_id}")
