@@ -66,6 +66,18 @@ class InterviewPublication(BaseModel):
     revision: int = Field(ge=1)
 
 
+class InterviewManagement(InterviewPublication):
+    action: Literal["discard_draft", "revoke_confirmed"]
+
+
+class QuestionAssessment(BaseModel):
+    exchange_index: int = Field(ge=1, le=MAX_INTERVIEW_EXCHANGES)
+    status: Literal["supports", "new_evidence", "conflict", "insufficient", "out_of_scope", "unanswered"]
+    reason: str = Field(min_length=1, max_length=400)
+    quote: str = Field(default="", max_length=500)
+    dimension_names: list[str] = Field(default_factory=list, max_length=12)
+
+
 class InterviewSuggestion(BaseModel):
     name: str = Field(max_length=200)
     score: int
@@ -77,6 +89,7 @@ class InterviewSuggestion(BaseModel):
 class InterviewModelOutput(BaseModel):
     dimensions: list[InterviewSuggestion] = Field(default_factory=list, max_length=30)
     follow_ups: list[Annotated[str, Field(min_length=1, max_length=250)]] = Field(default_factory=list, max_length=6)
+    question_assessments: list[QuestionAssessment] = Field(default_factory=list, max_length=MAX_INTERVIEW_EXCHANGES)
 
 
 class InterviewDimension(BaseModel):
@@ -93,6 +106,8 @@ class InterviewDraft(BaseModel):
     dimensions: list[InterviewDimension]
     follow_ups: list[str]
     proposed_score: int | None = None
+    input_key: str | None = None
+    question_assessments: list[QuestionAssessment] = Field(default_factory=list)
 
 
 class ConfirmedInterview(InterviewDraft):
@@ -105,3 +120,4 @@ class InterviewRecord(BaseModel):
     revision: int = 0
     draft: InterviewDraft | None = None
     confirmed: ConfirmedInterview | None = None
+    recent_drafts: list[InterviewDraft] = Field(default_factory=list, exclude=True)

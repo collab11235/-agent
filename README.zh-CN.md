@@ -1,6 +1,6 @@
 # HopeWise Resume Copilot · 批量简历分析
 
-基于 [ai-afs](https://github.com/pavantaneru/ai-afs) 的本地中文版本改造。保留上游 MIT 许可证和版权声明，见 [LICENSE](LICENSE) 与 [复用说明](NOTICE.md)。
+。保留上游 MIT 许可证和版权声明，见 [LICENSE](LICENSE) 与 [复用说明](NOTICE.md)。
 
 ## 运行
 
@@ -25,6 +25,8 @@ docker compose -p hopewise-batch up --build -d
 在浏览器打开 http://127.0.0.1:8088 。端口仅绑定本机。部署到服务器时，可通过 SSH 本地转发访问。处理真实简历前，请确认模型供应商符合组织的数据处理要求，模型会收到简历文字。已完成并保存到历史看板的批次可在重启后查看。正在分析的批次应先等待完成。
 
 ### Windows 本机运行（8193）
+
+已有本机环境日常使用可双击项目根目录的“启动简历分析.cmd”，或桌面“启动简历分析”快捷方式。脚本会检查现有服务，必要时后台启动并打开浏览器。启动日志位于 `cache/local-service/launcher-stderr.log`。首次安装仍按下方步骤配置依赖。
 
 在项目根目录启用 Python 虚拟环境，然后运行：
 

@@ -133,6 +133,14 @@ export interface TranscriptPreview {
   warning?: string | null
 }
 
+export interface QuestionAssessment {
+  exchange_index: number
+  status: 'supports' | 'new_evidence' | 'conflict' | 'insufficient' | 'out_of_scope' | 'unanswered'
+  reason: string
+  quote: string
+  dimension_names: string[]
+}
+
 export interface InterviewDraft {
   exchanges: InterviewExchange[]
   original_score: number | null
@@ -145,7 +153,10 @@ export interface InterviewDraft {
     suggestion: { score: number; reason: string; exchange_index: number; quote: string } | null
   }[]
   follow_ups: string[]
+  question_assessments?: QuestionAssessment[]
 }
+
+export type InterviewManagement = 'discard_draft' | 'revoke_confirmed'
 
 export interface InterviewRecord {
   revision: number

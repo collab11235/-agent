@@ -180,7 +180,8 @@ def _interview_adjustments(review: ConfirmedInterview):
     gain = sum(delta for group in changes.values() for _, delta, _, _ in group if delta > 0)
     loss = sum(-delta for group in changes.values() for _, delta, _, _ in group if delta < 0)
     summary = f"合计加分 {gain}，扣分 {loss}。" if changes else "没有采纳可调分的新证据，保留初评分。"
-    rows = [(index, exchange.question, bool(exchange.answer), changes.get(index, []))
+    assessments = {item.exchange_index: item for item in review.question_assessments}
+    rows = [(index, exchange.question, bool(exchange.answer), changes.get(index, []), assessments.get(index))
             for index, exchange in enumerate(review.exchanges, 1) if exchange.kind == "interviewer"]
     return summary, rows
 
@@ -188,13 +189,14 @@ def _interview_adjustments(review: ConfirmedInterview):
 def _html_reassessment(review: ConfirmedInterview) -> str:
     summary, rows = _interview_adjustments(review)
     items = []
-    for index, question, answered, changes in rows:
+    for index, question, answered, changes, assessment in rows:
         detail = "".join(f'<p><strong class="interview-{("gain" if delta > 0 else "loss")}">'
                          f'{escape(label)} {delta:+d} 分</strong>　{escape(reason)}</p>'
                          f'<p class="interview-quote">回答依据：{escape(quote)}</p>'
                          for label, delta, reason, quote in changes)
+        neutral = assessment.reason if assessment else "未调分。" if answered else "未记录实际回答。"
         items.append(f'<article class="interview-item"><h3>{index}. {escape(question)}</h3>'
-                     f'{detail or ("<p>未调分。</p>" if answered else "<p>未记录实际回答。</p>")}</article>')
+                     f'{detail or f"<p>{escape(neutral)}</p>"}</article>')
     return f'<section class="candidate-overview"><h2>面试复评依据</h2><p>{escape(summary)}</p>{"".join(items)}</section>'
 
 
@@ -437,13 +439,14 @@ def word_report(candidate: CandidateResult, theme: str, role: str = "",
         summary, rows = _interview_adjustments(reassessment)
         doc.add_heading("面试复评依据", 2)
         doc.add_paragraph(summary)
-        for index, question, answered, changes in rows:
+        for index, question, answered, changes, assessment in rows:
             doc.add_heading(_xml_text(f"{index}. {question}"), 3)
             for label, delta, reason, quote in changes:
                 doc.add_paragraph(_xml_text(f"{label} {delta:+d} 分　{reason}"))
                 doc.add_paragraph(_xml_text(f"回答依据：{quote}"))
             if not changes:
-                doc.add_paragraph("未调分。" if answered else "未记录实际回答。")
+                reason = assessment.reason if assessment else "未调分。" if answered else "未记录实际回答。"
+                doc.add_paragraph(_xml_text(reason))
         doc.add_paragraph("分项原文保留初评依据。")
     required = current.reason if current and current.confirmed_at else _required_review(analysis)
     if required:

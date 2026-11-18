@@ -76,14 +76,29 @@ def main():
             pwfile.unlink(missing_ok=True)
 
     db_port = open_port(0)
+    existing_db = False
+    pid_file = data / "postmaster.pid"
+    if pid_file.exists():
+        try:
+            existing_port = int(pid_file.read_text().splitlines()[3])
+            with psycopg.connect(host="127.0.0.1", port=existing_port, user="hopewise",
+                                 password=password, dbname="postgres", connect_timeout=2) as conn:
+                actual_data = Path(conn.execute("SHOW data_directory").fetchone()[0]).resolve()
+                if actual_data != data:
+                    raise RuntimeError("数据库目录与本项目不符，已停止启动。")
+            db_port = existing_port
+            existing_db = True
+        except (psycopg.OperationalError, ValueError, IndexError):
+            pass
     dsn = f"postgresql://hopewise:{password}@127.0.0.1:{db_port}/postgres"
     os.environ.update(DATABASE_URL=dsn, CACHE_DIR=str(root / "cache"), UPLOAD_DIR=str(root / "uploads"))
     with (root / "postgres.log").open("a", encoding="utf-8") as log:
-        db = subprocess.Popen([str(bins / "postgres.exe"), "-D", str(data), "-h", "127.0.0.1", "-p", str(db_port)],
-                              stdout=log, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
+        db = None if existing_db else subprocess.Popen(
+            [str(bins / "postgres.exe"), "-D", str(data), "-h", "127.0.0.1", "-p", str(db_port)],
+            stdout=log, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
         try:
             for _ in range(100):
-                if db.poll() is not None:
+                if db is not None and db.poll() is not None:
                     raise RuntimeError("本机数据库启动失败，请查看 postgres.log。")
                 try:
                     with psycopg.connect(dsn, connect_timeout=1):
@@ -105,7 +120,7 @@ def main():
             app.mount("/assets", StaticFiles(directory=frontend / "assets"), name="local-assets")
             uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False)
         finally:
-            if db.poll() is None:
+            if db is not None and db.poll() is None:
                 subprocess.run([str(bins / "pg_ctl.exe"), "-D", str(data), "-w", "stop", "-m", "fast"], check=True)
                 db.wait(timeout=15)
 

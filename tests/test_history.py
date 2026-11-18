@@ -312,14 +312,18 @@ def test_interview_draft_and_publication_keep_scores_and_reasons_in_sync(monkeyp
         ):
             revision = iteration * 2
             interview = f"{base}/candidates/{candidate_id}/interview"
-            result = client.post(interview, json={
+            request = {
                 "revision": revision,
                 "exchanges": [{"kind": "candidate", "question": "How is the team structured?", "answer": "Small"},
                               {"question": "What did you own?", "answer": answer}],
-            })
+            }
+            result = client.post(interview, json=request)
             assert result.status_code == 200, result.text
             draft = result.json()
             assert draft["draft"]["proposed_score"] == score
+            assert draft["draft"]["question_assessments"][0]["exchange_index"] == 2
+            assert client.post(interview, json={**request, "revision": draft["revision"]}).json() == draft
+            assert "recent_drafts" not in client.get(base).json()["interview_reviews"][str(candidate_id)]
             assert client.get(base).json()["candidates"][0]["outcome"]["current_score"] == previous
             pending_html = client.get(f"{base}/report/{candidate_id}.html").text
             if iteration == 0:
@@ -363,6 +367,26 @@ def test_interview_draft_and_publication_keep_scores_and_reasons_in_sync(monkeyp
             "revision": 0, "exchanges": [{"question": "What changed?", "answer": "I owned the rollout."}],
         })
         assert stale.status_code == 409
+        reused = client.post(interview, json={"revision": record["revision"], "exchanges": [
+            {"kind": "candidate", "question": "How is the team structured?", "answer": "Small"},
+            {"question": "What did you own?", "answer": "I owned  the recovery"},
+        ]})
+        assert reused.status_code == 200, reused.text
+        assert reused.json()["draft"]["proposed_score"] == 86
+        discarded = client.post(interview + "/manage", json={
+            "revision": reused.json()["revision"], "action": "discard_draft",
+        })
+        assert discarded.status_code == 200
+        assert discarded.json()["draft"] is None and discarded.json()["confirmed"]["score"] == 76
+        revoked = client.post(interview + "/manage", json={
+            "revision": discarded.json()["revision"], "action": "revoke_confirmed",
+        })
+        assert revoked.status_code == 200 and revoked.json()["confirmed"] is None
+        outcome = client.get("/api/history/candidate-index").json()["candidates"][0]["outcome"]
+        assert outcome["current_score"] == 76 and not outcome["confirmed_at"]
+        assert "面试复评依据" not in client.get(f"{base}/report/{candidate_id}.html").text
+        word = client.get(f"{base}/report/{candidate_id}.docx")
+        assert not any("面试复评依据" in p.text for p in Document(io.BytesIO(word.content)).paragraphs)
 
 
 def test_interview_draft_requires_relevant_answer_quotes_and_bounded_scores():
@@ -376,6 +400,9 @@ def test_interview_draft_requires_relevant_answer_quotes_and_bounded_scores():
         InterviewExchange(question="你如何防止同一笔订单重复退款？", answer="我用工单号做幂等键。",
                           reference="超时后先向支付接口查询退款状态。"),
         InterviewExchange(kind="candidate", question="团队怎么验证上线？", answer="每周执行回归测试。"),
+        InterviewExchange(question="哪些场景会触发重试？", answer="支付超时后会重试。"),
+        InterviewExchange(question="监控了哪些指标？", answer="没有记录。"),
+        InterviewExchange(question="如何回滚？", answer=""),
     ]
     suggestions = InterviewModelOutput.model_validate({"dimensions": [
         {"name": "workflow", "score": 19, "exchange_index": 1, "quote": "我用工单号做幂等键。", "reason": "实际回答"},
@@ -383,11 +410,21 @@ def test_interview_draft_requires_relevant_answer_quotes_and_bounded_scores():
          "quote": "超时后先向支付接口查询退款状态。", "reason": "误引参考答案"},
         {"name": "delivery", "score": 19, "exchange_index": 2, "quote": "每周执行回归测试。", "reason": "误引面试官回答"},
         {"name": "impact", "score": 26, "exchange_index": 1, "quote": "我用工单号做幂等键。", "reason": "超过维度上限"},
+    ], "question_assessments": [
+        {"exchange_index": 3, "status": "new_evidence", "reason": "补充了重试场景",
+         "quote": "支付超时后会重试", "dimension_names": ["workflow", "unknown"]},
+        {"exchange_index": 4, "status": "new_evidence", "reason": "虚构了指标",
+         "quote": "错误率降到了 1%", "dimension_names": ["impact"]},
     ]})
 
     draft = interview_draft(analysis, exchanges, suggestions)
     assert draft.original_score == 40
     assert {row.name: row.suggestion.score for row in draft.dimensions if row.suggestion} == {"workflow": 19}
+    assessments = {row.exchange_index: row for row in draft.question_assessments}
+    assert {index: row.status for index, row in assessments.items()} == {
+        1: "new_evidence", 3: "new_evidence", 4: "insufficient", 5: "unanswered",
+    }
+    assert assessments[3].dimension_names == ["workflow"] and not assessments[4].quote
 
 
 @pytest.mark.skipif(not os.environ.get("HOPEWISE_TEST_DATABASE_URL"), reason="requires isolated PostgreSQL")

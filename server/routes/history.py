@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import re
 from datetime import datetime, timezone
@@ -35,6 +36,7 @@ from models.interview import (
     InterviewImport,
     InterviewImportModelOutput,
     InterviewImportPreview,
+    InterviewManagement,
     InterviewModelOutput,
     InterviewPublication,
     InterviewRecord,
@@ -148,10 +150,19 @@ def candidate_index():
 
 @router.get("/{key}")
 def read_batch(key: UUID):
+    return _read_batch(key)
+
+
+def _read_batch(key: UUID, *, include_cached_interviews=False):
     row = _access(history.get_batch, key)
     if row is None:
         raise HTTPException(404, "找不到该分析批次。")
     row = {"id": str(key), **row}
+    if not include_cached_interviews and isinstance(row.get("interview_reviews"), dict):
+        row["interview_reviews"] = {
+            candidate: {field: value for field, value in record.items() if field != "recent_drafts"}
+            for candidate, record in row["interview_reviews"].items()
+        }
     candidates = history_candidates(row)
     return {**row, **batch_group(row), "counts": outcome_counts(candidates), "candidates": candidates}
 
@@ -222,7 +233,7 @@ def _saved_report(candidate: dict | None) -> CandidateResult:
 
 
 def _interview_context(key: UUID, candidate_id: UUID, revision: int):
-    batch = read_batch(key)
+    batch = _read_batch(key, include_cached_interviews=True)
     candidate = _saved_report(next((row for row in batch["candidates"] if row["candidate_id"] == str(candidate_id)), None))
     record = InterviewRecord.model_validate(batch.get("interview_reviews", {}).get(str(candidate_id), {}))
     if record.revision != revision:
@@ -231,8 +242,10 @@ def _interview_context(key: UUID, candidate_id: UUID, revision: int):
 
 
 def _save_interview(key: UUID, candidate_id: UUID, record: InterviewRecord):
+    payload = record.model_dump(mode="json")
+    payload["recent_drafts"] = [draft.model_dump(mode="json") for draft in record.recent_drafts]
     try:
-        saved = _access(history.save_interview_review, key, candidate_id, record.revision, record.model_dump(mode="json"))
+        saved = _access(history.save_interview_review, key, candidate_id, record.revision, payload)
     except history.CandidateReviewConflict:
         raise HTTPException(409, "面试复评已有更新，请重新打开候选人。") from None
     if saved is None:
@@ -296,13 +309,6 @@ async def _generate_interview(key: UUID, candidate_id: UUID, request: InterviewG
         raise HTTPException(422, "该历史报告没有岗位评分标准，无法复评。")
     if not any(row.kind == "interviewer" and row.answer for row in request.exchanges):
         raise HTTPException(422, "至少填写一道面试官提问和候选人的实际回答。")
-    try:
-        config = await run_in_threadpool(get_model_config)
-    except ModelSettingsError as exc:
-        raise HTTPException(503, str(exc)) from None
-    if not config.has_api_key:
-        raise HTTPException(422, "请在设置页先配置模型 API。")
-
     scores = {row.name: row for row in analysis.dimensions}
     rubric = [
         {**item.model_dump(), "original_score": scores[item.name].score,
@@ -313,25 +319,44 @@ async def _generate_interview(key: UUID, candidate_id: UUID, request: InterviewG
         {"index": index, **row.model_dump(exclude={"matched_question"})}
         for index, row in enumerate(request.exchanges, 1) if row.kind == "interviewer" and row.answer
     ]
-    try:
-        async with asyncio.timeout(90):
-            with use_model_config(config):
-                raw = await invoke_with_retry(build_chain("interview_reassessment", InterviewModelOutput), {
-                    "job_json": json.dumps({"role": batch["role"], "jd": (batch.get("configuration") or {}).get("job_description", "")},
-                                           ensure_ascii=False),
-                    "rubric_json": json.dumps(rubric, ensure_ascii=False),
-                    "exchanges_json": json.dumps(exchanges, ensure_ascii=False),
-                })
-        output = InterviewModelOutput.model_validate(raw)
-    except Exception:
-        raise HTTPException(502, "生成面试复评失败，请检查模型配置后重试。") from None
-    draft = interview_draft(analysis, request.exchanges, output)
+    job = {"role": batch["role"], "jd": (batch.get("configuration") or {}).get("job_description", "")}
+    payload = {"policy": "interview-questions-v2", "job": job, "rubric": rubric, "score_lines": batch["score_lines"],
+               "exchanges": [[row.kind, *(" ".join(value.split()) for value in (row.question, row.answer, row.reference))]
+                             for row in request.exchanges]}
+    input_key = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    if record.draft and record.draft.input_key == input_key and not apply and record.draft.exchanges == request.exchanges:
+        return record
+    reused = next((item for item in (record.draft, record.confirmed, *record.recent_drafts)
+                   if item and item.input_key == input_key), None)
+    if reused:
+        draft = InterviewDraft.model_validate(reused.model_dump()).model_copy(update={"exchanges": request.exchanges})
+    else:
+        try:
+            config = await run_in_threadpool(get_model_config)
+        except ModelSettingsError as exc:
+            raise HTTPException(503, str(exc)) from None
+        if not config.has_api_key:
+            raise HTTPException(422, "请在设置页先配置模型 API。")
+        try:
+            async with asyncio.timeout(90):
+                with use_model_config(config):
+                    raw = await invoke_with_retry(build_chain("interview_reassessment", InterviewModelOutput), {
+                        "job_json": json.dumps(job, ensure_ascii=False),
+                        "rubric_json": json.dumps(rubric, ensure_ascii=False),
+                        "exchanges_json": json.dumps(exchanges, ensure_ascii=False),
+                    })
+            output = InterviewModelOutput.model_validate(raw)
+        except Exception:
+            raise HTTPException(502, "生成面试复评失败，请检查模型配置后重试。") from None
+        draft = interview_draft(analysis, request.exchanges, output).model_copy(update={"input_key": input_key})
     confirmed = _prepare_publication(batch, candidate_id, draft)
+    draft = draft.model_copy(update={"proposed_score": confirmed.score, "original_score": confirmed.original_score})
+    record.recent_drafts = [draft, *(item for item in record.recent_drafts if item.input_key != input_key)][:5]
     if apply:
         record.confirmed = confirmed
         record.draft = None
     else:
-        record.draft = draft.model_copy(update={"proposed_score": confirmed.score, "original_score": confirmed.original_score})
+        record.draft = draft
     return await run_in_threadpool(_save_interview, key, candidate_id, record)
 
 
@@ -353,6 +378,21 @@ def publish_interview(key: UUID, candidate_id: UUID, request: InterviewPublicati
         raise HTTPException(409, "请先生成面试复评。")
     record.confirmed = _prepare_publication(batch, candidate_id, record.draft)
     record.draft = None
+    return _save_interview(key, candidate_id, record)
+
+
+@router.post("/{key}/candidates/{candidate_id}/interview/manage", response_model=InterviewRecord)
+def manage_interview(key: UUID, candidate_id: UUID, request: InterviewManagement):
+    _, _, record = _interview_context(key, candidate_id, request.revision)
+    target = record.draft if request.action == "discard_draft" else record.confirmed
+    if target is None:
+        raise HTTPException(409, "该复评记录已移除，请重新打开候选人。")
+    if request.action == "discard_draft":
+        record.draft = None
+    else:
+        record.confirmed = None
+    if target.input_key:
+        record.recent_drafts = [draft for draft in record.recent_drafts if draft.input_key != target.input_key]
     return _save_interview(key, candidate_id, record)
 
 

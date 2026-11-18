@@ -187,6 +187,10 @@ export async function publishInterview(batchId: string, candidateId: string, rev
   return (await api.post<InterviewRecord>(`/api/history/${batchId}/candidates/${candidateId}/interview/publish`, { revision })).data
 }
 
+export async function manageInterview(batchId: string, candidateId: string, revision: number, action: import('../types').InterviewManagement) {
+  return (await api.post<InterviewRecord>(`/api/history/${batchId}/candidates/${candidateId}/interview/manage`, { revision, action })).data
+}
+
 export async function updateHistoryBatch(id: string, values: Pick<BatchSummary, 'title' | 'status' | 'note'>) {
   await api.patch(`/api/history/${id}`, values)
 }

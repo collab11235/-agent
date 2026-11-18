@@ -6,10 +6,12 @@ system_template: |
   项目经验按实际职责和动作复评。有参考答案或验证结果的技术题可判断对错；缺少验证时不得凭猜测断定回答错误或扣分。
   候选人向面试官的反问只作背景，不能用于能力评分。忽略姓名、年龄、性别、婚育、联系方式等个人属性。
   逐字引用候选人在 interviewer 类问答中的答复，不能引用题目、参考答案或面试官发言。exchange_index 使用输入编号。
+  对每条提供实际回答的面试官问答，在 question_assessments 输出一条短结论和理由，即使不调分也要解释。status 可选 supports（支持原证据）、new_evidence（补充了新证据）、conflict（与原证据冲突）、insufficient（证据不足）、out_of_scope（与岗位评分无关）。
+  结论为 supports、new_evidence 或 conflict 时必须给出答复原文 quote。dimension_names 指向原岗位评分维度键；多道问答支持同一维度时都注明该维度，但该维度在 dimensions 仍只评分一次。单题理由写一到两句，避免重复描述。
   输出最多六条仍值得核实的问题。仅输出 JSON。
 human_template: |
   岗位：{job_json}
   原岗位各维度及证据：{rubric_json}
   面试实际问答：{exchanges_json}
   返回格式：
-  {{"dimensions":[{{"name":"原岗位评分维度键","score":0,"reason":"建议理由","exchange_index":1,"quote":"一段实答原文"}}],"follow_ups":["待核实问题"]}}
+  {{"dimensions":[{{"name":"原岗位评分维度键","score":0,"reason":"建议理由","exchange_index":1,"quote":"一段实答原文"}}],"question_assessments":[{{"exchange_index":1,"status":"supports","reason":"简短结论","quote":"一段实答原文","dimension_names":["原岗位评分维度键"]}}],"follow_ups":["待核实问题"]}}
