@@ -309,6 +309,7 @@ export interface BatchSummary extends HistoryJobVersion {
   note: string
 }
 export interface BatchDetail extends BatchSummary {
+  analysis_feedback?: Record<string, FeedbackRecord[]>
   candidates: WSResultMsg['result'][]
   candidate_reviews?: Record<string, CandidateReview>
   interview_reviews?: Record<string, InterviewRecord>
@@ -320,4 +321,17 @@ export interface BatchDetail extends BatchSummary {
     round_focus?: string
     scoring_schema?: ScoringSchema
   }
+}
+
+
+export interface FeedbackRecord {
+  request_id: string
+  kind: 'missed_evidence' | 'overstated' | 'new_information'
+  section: 'dimensions' | 'required_checks' | 'customer_checks'
+  index: number
+  note: string
+  evidence: string
+  created_at: string
+  status: 'pending_review' | 'accepted' | 'dismissed'
+  item_snapshot: { name?: string; requirement?: string }
 }

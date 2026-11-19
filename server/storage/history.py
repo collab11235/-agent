@@ -217,7 +217,7 @@ def delete_candidate(key: UUID, candidate_id: UUID) -> bool:
             return False
         details = row[0]
         details["candidates"] = [item for item in details["candidates"] if item["candidate_id"] != candidate_key]
-        for field in ("interview_reviews", "candidate_reviews", "candidate_follow_up"):
+        for field in ("interview_reviews", "candidate_reviews", "candidate_follow_up", "analysis_feedback"):
             details.get(field, {}).pop(candidate_key, None)
         if details["candidates"]:
             details["total"] = len(details["candidates"])
@@ -267,3 +267,53 @@ def save_interview_review(key: UUID, candidate_id: UUID, revision: int, values: 
         conn.execute("UPDATE hopewise_analysis_history SET details=details || %s WHERE id=%s",
                      (Jsonb({"interview_reviews": reviews}), key))
         return saved
+
+
+def save_analysis_feedback(key: UUID, candidate_id: UUID, values: dict) -> dict | None:
+    """Append once under a row lock and retain the exact judged item and job snapshot."""
+    candidate_key = str(candidate_id)
+    with connection() as conn:
+        _initialize(conn)
+        row = conn.execute("SELECT details FROM hopewise_analysis_history WHERE id=%s FOR UPDATE", (key,)).fetchone()
+        if not row:
+            return None
+        details = row[0]
+        candidate = next((item for item in details["candidates"] if item["candidate_id"] == candidate_key), None)
+        if not candidate:
+            return None
+        feedback = details.get("analysis_feedback", {})
+        records = feedback.get(candidate_key, [])
+        existing = next((item for item in records if item["request_id"] == values["request_id"]), None)
+        if existing:
+            if any(existing[field] != value for field, value in values.items()):
+                raise CandidateReviewConflict
+            return existing
+        items = (candidate.get("analysis") or {}).get(values["section"]) or []
+        if values["index"] >= len(items):
+            raise ValueError("反馈项目与已保存报告不匹配，请刷新报告。")
+        saved = {
+            **values, "created_at": datetime.now(timezone.utc).isoformat(),
+            "status": "pending_review", "item_snapshot": items[values["index"]],
+            "configuration_snapshot": details.get("configuration", {}),
+        }
+        feedback[candidate_key] = [*records, saved]
+        conn.execute("UPDATE hopewise_analysis_history SET details=details || %s WHERE id=%s",
+                     (Jsonb({"analysis_feedback": feedback}), key))
+        return saved
+
+
+def review_analysis_feedback(key: UUID, candidate_id: UUID, request_id: UUID, status: str) -> dict | None:
+    with connection() as conn:
+        _initialize(conn)
+        row = conn.execute("SELECT details FROM hopewise_analysis_history WHERE id=%s FOR UPDATE", (key,)).fetchone()
+        if not row:
+            return None
+        feedback = row[0].get("analysis_feedback", {})
+        record = next((item for item in feedback.get(str(candidate_id), [])
+                       if item["request_id"] == str(request_id)), None)
+        if record is None:
+            return None
+        record.update(status=status, reviewed_at=datetime.now(timezone.utc).isoformat())
+        conn.execute("UPDATE hopewise_analysis_history SET details=details || %s WHERE id=%s",
+                     (Jsonb({"analysis_feedback": feedback}), key))
+        return record

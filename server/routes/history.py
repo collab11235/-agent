@@ -42,6 +42,7 @@ from models.interview import (
     InterviewPublication,
     InterviewRecord,
 )
+from models.analysis_feedback import AnalysisFeedback
 from models.schemas import CandidateResult
 from server.export.analysis import html_report, word_report
 from server.history_view import batch_group, current_outcome, history_candidates, outcome_counts
@@ -561,3 +562,45 @@ def _report_interview(batch: dict, candidate_id: str) -> ConfirmedInterview | No
         return ConfirmedInterview.model_validate(confirmed)
     except ValidationError:
         return None
+
+
+@router.post("/{key}/candidates/{candidate_id}/analysis-feedback")
+def record_analysis_feedback(key: UUID, candidate_id: UUID, feedback: AnalysisFeedback):
+    try:
+        saved = _access(history.save_analysis_feedback, key, candidate_id, feedback.model_dump(mode="json"))
+    except history.CandidateReviewConflict:
+        raise HTTPException(409, "请求编号已用于另一条反馈，请刷新后重试。") from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    if saved is None:
+        raise HTTPException(404, "找不到对应的候选人报告。")
+    return saved
+
+
+class FeedbackDecision(BaseModel):
+    status: Literal["accepted", "dismissed"]
+
+
+@router.put("/{key}/candidates/{candidate_id}/analysis-feedback/{request_id}")
+def review_analysis_feedback(key: UUID, candidate_id: UUID, request_id: UUID, decision: FeedbackDecision):
+    saved = _access(history.review_analysis_feedback, key, candidate_id, request_id, decision.status)
+    if saved is None:
+        raise HTTPException(404, "找不到对应的反馈。")
+    return saved
+
+
+@router.get("/{key}/analysis-feedback/dataset")
+def feedback_dataset(key: UUID):
+    batch = _access(history.get_batch, key)
+    if batch is None:
+        raise HTTPException(404, "找不到分析批次。")
+    samples = [
+        {"candidate_id": candidate_id, **record}
+        for candidate_id, records in batch.get("analysis_feedback", {}).items()
+        for record in records
+        if record.get("status") == "accepted" and record["kind"] != "new_information"
+    ]
+    body = json.dumps({"schema_version": 1, "batch_id": str(key), "samples": samples}, ensure_ascii=False, indent=2)
+    return Response(body, media_type="application/json", headers={
+        **REPORT_HEADERS, "Content-Disposition": f'attachment; filename="analysis-feedback-{key}.json"',
+    })

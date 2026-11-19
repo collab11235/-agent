@@ -252,5 +252,32 @@ async def wait_for_report(session_id: str) -> CallToolResult:
         await asyncio.sleep(min(POLL_SECONDS, left))
 
 
+
+@server.tool(structured_output=True)
+async def get_saved_analysis(batch_id: UUID, candidate_id: UUID) -> dict[str, Any]:
+    """读取已保存候选人报告、纠错记录和岗位标准，返回 Web 使用的同一份结果。"""
+    batch = await request("GET", f"/api/history/{batch_id}")
+    candidate = next((item for item in batch["candidates"] if item["candidate_id"] == str(candidate_id)), None)
+    if candidate is None:
+        raise ValueError("该批次中找不到候选人。")
+    return {"batch_id": str(batch_id), "candidate": candidate,
+            "configuration": batch.get("configuration", {}),
+            "feedback": batch.get("analysis_feedback", {}).get(str(candidate_id), [])}
+
+
+@server.tool(structured_output=True)
+async def submit_analysis_feedback(batch_id: UUID, candidate_id: UUID,
+                                   feedback: dict[str, Any]) -> dict[str, Any]:
+    """保存顾问明确提供的纠错或沟通补充。先展示具体项目和内容供顾问确认。
+
+    feedback 包含 request_id(UUID，重试沿用)、kind(missed_evidence/overstated/new_information)、
+    section(dimensions/required_checks/customer_checks)、index(从0开始)、note，以及可选 evidence。
+    从 get_saved_analysis 读取项目序号。记录待复核反馈；沟通后改分仍通过现有人工确认复评流程。
+    """
+    from models.analysis_feedback import AnalysisFeedback
+    payload = AnalysisFeedback.model_validate(feedback).model_dump(mode="json")
+    return await request("POST", f"/api/history/{batch_id}/candidates/{candidate_id}/analysis-feedback", json=payload)
+
+
 if __name__ == "__main__":
     server.run(transport="stdio")

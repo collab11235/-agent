@@ -4,6 +4,7 @@ import { getHistoryBatch } from '../api/client'
 import type { BatchDetail, CandidateOutcome, Evaluation } from '../types'
 import { CandidateBrief } from './CandidateBrief'
 import { WorkbenchDialog } from './WorkbenchDialog'
+import { AnalysisFeedback } from './AnalysisFeedback'
 import { InterviewReassessment } from './InterviewReassessment'
 
 export function CandidateReviewDialog({ batchId, candidateId, name, analysis, previewUrl, onConfirmed, onClose }: {
@@ -37,6 +38,8 @@ export function CandidateReviewDialog({ batchId, candidateId, name, analysis, pr
   return <WorkbenchDialog title={name + ' · 信息补充'} onClose={onClose} busy={busy}
     footer={<button type="button" className="work-button" disabled={busy} onClick={onClose}>关闭</button>}>
     {detail ? <fieldset className="space-y-4" disabled={busy}>
+      <AnalysisFeedback key={`${batchId}:${candidateId}`} batchId={batchId} candidateId={candidateId}
+        analysis={analysis} initial={detail.analysis_feedback?.[candidateId]} />
       <InterviewReassessment batchId={batchId} candidateId={candidateId}
         initial={detail.interview_reviews?.[candidateId]} onBusyChange={setBusy} onConfirmed={() => {
           onConfirmed?.()

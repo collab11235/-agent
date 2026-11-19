@@ -500,7 +500,12 @@ def test_completed_batch_survives_session_cleanup(tmp_path, monkeypatch):
             live_pdf = client.get(f"/api/resumes/preview-file/{sid}/{pid}")
             assert live_pdf.status_code == 200 and live_pdf.content == buffer.getvalue()
             assert client.delete(f"/api/resumes/session/{sid}").status_code == 200
-            assert client.get(f"/api/resumes/results/{sid}").status_code == 404
+            restored_response = client.get(f"/api/resumes/results/{sid}")
+            assert restored_response.status_code == 200
+            restored = restored_response.json()
+            assert restored["status"] == "done" and restored["history_saved"] is True
+            assert restored["results"][0]["candidate_id"] == pid
+            assert restored["results"][0]["score"] == 88
             list_result = client.get("/api/history").json()
             summary = next(row for row in list_result["batches"] if row["id"] == sid)
             assert summary["counts"]["passed"] == 1
