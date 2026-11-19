@@ -167,6 +167,30 @@ def test_history_original_pdf_preview_and_download(monkeypatch):
         assert client.get(f"/api/history/{batch_id}/candidates/{uuid4()}/original.pdf").status_code == 404
 
 
+def test_history_original_docx_previews_text_and_downloads_unchanged(monkeypatch):
+    batch_id, candidate_id = uuid4(), uuid4()
+    source = Document()
+    source.add_paragraph("项目交付与接口开发")
+    content = io.BytesIO()
+    source.save(content)
+    original = content.getvalue()
+    monkeypatch.setattr(get_settings(), "DATABASE_URL", "postgresql://unused")
+    monkeypatch.setattr(history, "get_original_resume", lambda key, candidate: (
+        ("模拟简历.docx", original) if (key, candidate) == (batch_id, candidate_id) else None
+    ))
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as client:
+        url = f"/api/history/{batch_id}/candidates/{candidate_id}/original.docx"
+        preview = client.get(url)
+        download = client.get(url, params={"download": True})
+        assert preview.status_code == download.status_code == 200
+        assert "项目交付与接口开发" in preview.text
+        assert "下载原始 DOCX" in preview.text
+        assert download.content == original
+        assert download.headers["content-disposition"].startswith("attachment;")
+
+
 def test_history_index_and_export_follow_confirmed_scores(monkeypatch):
     dimension = {"name": "delivery", "label": "Delivery", "description": "Delivery", "max_points": 100}
     config = {"job_name": "Engineer", "job_description": "Build workflows",

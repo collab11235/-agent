@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 from datetime import datetime, timezone
+from html import escape
 from tempfile import SpooledTemporaryFile
 from typing import Literal
 from urllib.parse import quote
@@ -45,6 +46,7 @@ from models.schemas import CandidateResult
 from server.export.analysis import html_report, word_report
 from server.history_view import batch_group, current_outcome, history_candidates, outcome_counts
 from server.storage import configuration, history
+from tools.docx_tool import parse_docx
 
 router = APIRouter(prefix="/api/history", tags=["history"])
 ReportFormat = Literal["html", "docx"]
@@ -127,6 +129,16 @@ def update_job_board(job: str, update: JobBoardSettings):
     _access(configuration.write, "history_job_board", job.strip().lower(), data)
 
 
+@router.delete("/job-board", status_code=204)
+def remove_job_history(job: str):
+    if not job.strip():
+        raise HTTPException(422, "请填写岗位名称。")
+    try:
+        _access(history.delete_job_history, job.strip().lower())
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
 @router.get("/candidate-index")
 def candidate_index():
     entries = []
@@ -140,6 +152,7 @@ def candidate_index():
                     "candidate_id", "name", "file_name", "outcome", "has_report", "resume_fingerprint", "stage", "screening_outcome",
                 )},
                 "has_original_pdf": bool(candidate.get("has_original_pdf")),
+                "has_original_docx": bool(candidate.get("has_original_docx")),
                 "has_retry_original": bool(candidate.get("has_retry_original") or candidate.get("has_original_pdf")),
                 "has_retry_configuration": all(configuration_snapshot.get(key)
                                                for key in ("job", "job_description", "scoring_schema")),
@@ -179,6 +192,34 @@ def original_resume_pdf(key: UUID, candidate_id: UUID, download: bool = False):
     return Response(content, media_type="application/pdf", headers=headers)
 
 
+@router.get("/{key}/candidates/{candidate_id}/original.docx")
+def original_resume_docx(key: UUID, candidate_id: UUID, download: bool = False):
+    original = _access(history.get_original_resume, key, candidate_id)
+    if original is None or not original[0].lower().endswith(".docx") or not original[1].startswith(b"PK\x03\x04"):
+        raise HTTPException(404, "这条记录没有保存原始 DOCX 简历。")
+    filename, content = original
+    filename = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    if download:
+        headers = {**REPORT_HEADERS, "Content-Disposition":
+                   f"attachment; filename=resume.docx; filename*=UTF-8''{quote(filename, safe='')}"}
+        return Response(content, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        headers=headers)
+    parsed = parse_docx(content, filename)
+    if parsed.error:
+        raise HTTPException(422, "原始 DOCX 无法预览，请下载原件查看。")
+    body = "".join(f"<p>{escape(part.text)}</p>" for part in parsed.parts)
+    download_url = f"/api/history/{key}/candidates/{candidate_id}/original.docx?download=true"
+    page = (f'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>{escape(filename)}</title>'
+            '<style>body{font:16px/1.8 "Microsoft YaHei",sans-serif;max-width:800px;margin:40px auto;'
+            'padding:0 24px;color:#172033}header{display:flex;justify-content:space-between;gap:20px;'
+            'align-items:center;border-bottom:1px solid #dbe3ee;padding-bottom:18px}h1{font-size:21px}'
+            'a{color:#1454ad}main p{white-space:pre-wrap;overflow-wrap:anywhere;margin:14px 0}</style>'
+            f'<header><h1>{escape(filename)}</h1><a href="{download_url}">下载原始 DOCX</a></header>'
+            f'<main>{body}</main></html>')
+    return HTMLResponse(page, headers={**REPORT_HEADERS, "Content-Security-Policy":
+                        "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"})
+
+
 @router.patch("/{key}", status_code=204)
 def edit_batch(key: UUID, edit: BatchEdit):
     title = edit.title.strip()
@@ -192,6 +233,12 @@ def edit_batch(key: UUID, edit: BatchEdit):
 def remove_batch(key: UUID):
     if not _access(history.delete_batch, key):
         raise HTTPException(404, "找不到该分析批次。")
+
+
+@router.delete("/{key}/candidates/{candidate_id}", status_code=204)
+def remove_candidate(key: UUID, candidate_id: UUID):
+    if not _access(history.delete_candidate, key, candidate_id):
+        raise HTTPException(404, "找不到该候选人。")
 
 
 @router.patch("/{key}/status", status_code=204)

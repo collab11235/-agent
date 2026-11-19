@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Loader2 } from 'lucide-react'
 import { getHistoryBatch } from '../api/client'
 import type { BatchDetail, CandidateOutcome, Evaluation } from '../types'
 import { CandidateBrief } from './CandidateBrief'
@@ -48,6 +49,6 @@ export function CandidateReviewDialog({ batchId, candidateId, name, analysis, pr
         <div className="mt-4"><CandidateBrief analysis={analysis} outcome={outcome} previewUrl={previewUrl} /></div>
         {priorNote && <p className="mt-3 whitespace-pre-wrap text-sm text-slate-600">历史备注 · {priorNote}</p>}
       </details>
-    </fieldset> : error ? <p role="alert" className="text-red-700">{error}</p> : <p role="status">正在载入记录…</p>}
+    </fieldset> : error ? <p role="alert" className="work-alert work-alert-error">{error}</p> : <p role="status" className="work-muted flex items-center gap-1.5"><Loader2 aria-hidden="true" className="size-4 animate-spin text-brand-500" />正在载入记录…</p>}
   </WorkbenchDialog>
 }

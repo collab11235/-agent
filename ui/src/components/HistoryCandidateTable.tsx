@@ -1,6 +1,6 @@
 import { ChevronDown, FileText } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { getHistoryOriginalPdfUrl, getHistoryReportUrl } from '../api/client'
+import { getHistoryOriginalDocxUrl, getHistoryOriginalPdfUrl, getHistoryReportUrl } from '../api/client'
 import type { CandidateOutcome, FollowUpStatus, OutcomeStatus, ScoreLines } from '../types'
 
 export const followUpLabels: Record<FollowUpStatus, string> = {
@@ -37,11 +37,13 @@ interface CandidateRow {
   batch?: BatchDisplay
   hasReport: boolean
   hasOriginalPdf?: boolean
+  hasOriginalDocx?: boolean
   canSelect: boolean
   followUp: FollowUpStatus
   followUpBusy: boolean
   onFollowUp: (status: FollowUpStatus) => void
   onReview: () => void
+  onDelete?: () => void
   retryAction?: ReactNode
 }
 
@@ -129,8 +131,14 @@ export function HistoryCandidateTable({ rows, label, selection, onSelect, disabl
             </div>}{row.hasOriginalPdf ? <div className={`flex flex-wrap items-center gap-1.5 ${row.hasReport ? 'mt-2' : ''}`}>
               <a className="history-action gap-1.5 border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
                 href={getHistoryOriginalPdfUrl(row.batchId, row.candidateId)} target="_blank" rel="noreferrer"><FileText size={13} aria-hidden="true" />原始简历 PDF</a>
-            </div> : /\.pdf$/i.test(row.fileName) && !row.retryAction && <p className={`${row.hasReport ? 'mt-2 ' : ''}text-xs text-slate-500`}>原件未保存</p>}
-              {row.retryAction && <div className={row.hasReport || row.hasOriginalPdf ? 'mt-2' : ''}>{row.retryAction}</div>}
+            </div> : row.hasOriginalDocx ? <div className={`flex flex-wrap items-center gap-1.5 ${row.hasReport ? 'mt-2' : ''}`}>
+              <a className="history-action gap-1.5 border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
+                href={getHistoryOriginalDocxUrl(row.batchId, row.candidateId)} target="_blank" rel="noreferrer"><FileText size={13} aria-hidden="true" />查看原始 DOCX</a>
+              <a className="history-action" href={getHistoryOriginalDocxUrl(row.batchId, row.candidateId, true)}>下载 DOCX</a>
+            </div> : !row.retryAction && <p className={`${row.hasReport ? 'mt-2 ' : ''}text-xs text-slate-500`}>原件未保存</p>}
+              {row.retryAction && <div className={row.hasReport || row.hasOriginalPdf || row.hasOriginalDocx ? 'mt-2' : ''}>{row.retryAction}</div>}
+              {row.onDelete && <button type="button" className="mt-2 text-xs text-rose-700 hover:underline"
+                disabled={disabled} onClick={row.onDelete}>删除此简历记录</button>}
             </td>}
           </tr>
         })}</tbody>

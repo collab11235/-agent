@@ -19,7 +19,7 @@ export const ExportButton: React.FC<Props> = ({ sessionId, count }) => {
       const blob = await res.blob()
       const a = document.createElement('a')
       a.href = URL.createObjectURL(blob)
-      a.download = `ai_afs_${sessionId.slice(0, 8)}.xlsx`
+      a.download = `resume_analysis_${sessionId.slice(0, 8)}.xlsx`
       a.click()
       URL.revokeObjectURL(a.href)
     } catch (e) {

@@ -88,11 +88,16 @@ export const ResumeUpload: React.FC<Props> = ({
         </div>
       {/* Drop zone */}
       <div
+        role="button" tabIndex={loading ? -1 : 0} aria-disabled={loading}
         onDragOver={e => { e.preventDefault(); setDragging(true) }}
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
-        className={`relative border-2 border-dashed rounded-xl p-5 sm:p-8 text-center transition-colors ${
-          dragging ? 'border-brand-500 bg-brand-50' : 'border-gray-300 bg-white hover:border-brand-400 hover:bg-gray-50'
+        onClick={() => { if (!loading) inputRef.current?.click() }}
+        onKeyDown={event => { if (!loading && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); inputRef.current?.click() } }}
+        className={`relative cursor-pointer rounded-xl border-2 border-dashed p-5 text-center outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand-500 sm:p-8 ${
+          loading ? 'cursor-not-allowed opacity-60 ' : ''
+        }${
+          dragging ? 'border-brand-500 bg-brand-50' : 'border-gray-300 bg-white hover:border-brand-400 hover:bg-brand-50/40'
         }`}
       >
         <input
@@ -103,10 +108,9 @@ export const ResumeUpload: React.FC<Props> = ({
           className="hidden" disabled={loading} aria-label="简历文件"
           onChange={e => { addFiles(e.target.files); e.target.value = '' }}
         />
-        <Upload className={`w-10 h-10 mx-auto mb-3 ${dragging ? 'text-brand-500' : 'text-gray-400'}`} />
-        <p className="text-gray-600 font-medium">将简历拖到这里</p>
-        <button type="button" className="work-button mt-2" disabled={loading} onClick={() => inputRef.current?.click()}>选择文件</button>
-        <p className="text-gray-500 text-sm mt-1">PDF · DOCX · 最多 60 份 · 单份 20 MiB · 每批 200 MiB</p>
+        <Upload aria-hidden="true" className={`mx-auto mb-3 h-10 w-10 transition-colors ${dragging ? 'text-brand-500' : 'text-gray-400'}`} />
+        <p className="font-medium text-gray-600">将简历拖到这里，或点击选择文件</p>
+        <p className="mt-1 text-sm text-gray-500">PDF · DOCX · 最多 60 份 · 单份 20 MiB · 每批 200 MiB</p>
       </div>
 
       {/* File list */}
@@ -114,28 +118,31 @@ export const ResumeUpload: React.FC<Props> = ({
         <div className="mt-4">
           <div className="flex items-center justify-between mb-2">
             <p className="text-sm font-semibold text-gray-700">已选 {files.length} 份简历</p>
-            <button disabled={loading} onClick={() => setFiles([])} className="text-xs text-red-500 hover:text-red-700">清空</button>
+            <button disabled={loading} onClick={() => setFiles([])} className="text-xs font-medium text-red-500 transition-colors hover:text-red-700 disabled:opacity-50">清空</button>
           </div>
           <div className="max-h-64 overflow-y-auto space-y-1 scrollbar-thin pr-1">
-            {files.map((f, i) => (
-              <div key={i} className="flex items-center justify-between bg-white border border-gray-100 rounded-lg px-3 py-2 text-sm">
+            {files.map((f, i) => {
+              const invalid = invalidFiles.includes(f)
+              return (
+              <div key={i} className={`flex items-center justify-between rounded-lg border px-3 py-2 text-sm transition-colors ${invalid ? 'border-red-200 bg-red-50/50' : 'border-gray-100 bg-white hover:border-gray-200 hover:bg-gray-50'}`}>
                 <div className="flex items-center gap-2 min-w-0">
-                  <FileText className="w-4 h-4 text-brand-500 flex-shrink-0" />
-                  <span className={invalidFiles.includes(f) ? 'truncate text-red-700' : 'truncate text-gray-700'}>{f.name}</span>
-                  <span className="text-gray-400 text-xs flex-shrink-0">{(f.size / 1024).toFixed(0)} KB</span>
+                  <FileText aria-hidden="true" className={`w-4 h-4 flex-shrink-0 ${invalid ? 'text-red-400' : 'text-brand-500'}`} />
+                  <span className={invalid ? 'truncate text-red-700' : 'truncate text-gray-700'}>{f.name}</span>
+                  <span className="text-gray-400 text-xs flex-shrink-0 tabular-nums">{(f.size / 1024).toFixed(0)} KB</span>
                 </div>
-                <button disabled={loading} aria-label={`移除 ${f.name}`} onClick={() => removeFile(i)} className="ml-2 flex-shrink-0 text-gray-400 hover:text-red-500">
-                  <X className="w-4 h-4" />
+                <button disabled={loading} aria-label={`移除 ${f.name}`} onClick={() => removeFile(i)} className="ml-2 flex-shrink-0 rounded p-0.5 text-gray-400 transition-colors hover:text-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 disabled:opacity-50">
+                  <X aria-hidden="true" className="w-4 h-4" />
                 </button>
               </div>
-            ))}
+              )
+            })}
           </div>
         </div>
       )}
 
       {(limitError || error) && (
-        <div className="mt-4 flex items-start gap-2 rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">
-          <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+        <div role="alert" className="work-alert work-alert-error mt-4">
+          <AlertCircle aria-hidden="true" className="mt-0.5 h-4 w-4 flex-shrink-0" />
           {limitError || error}
         </div>
       )}

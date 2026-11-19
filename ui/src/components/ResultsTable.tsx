@@ -167,7 +167,7 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, historySa
             className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-gray-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
           />
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {(['all', 'done', 'review', 'issues'] as const).map(f => (
             <button
               key={f}
@@ -192,23 +192,23 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, historySa
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
-              <tr className="bg-dark-800 text-left">
-                <th className="px-4 py-3 text-xs font-semibold text-gray-300 uppercase tracking-wider w-12">#</th>
+              <tr className="bg-slate-50 text-left">
+                <th className="px-4 py-3 text-xs font-semibold text-slate-600 uppercase tracking-wider w-12">#</th>
                 <th
-                  className="px-4 py-3 text-xs font-semibold text-gray-300 uppercase tracking-wider cursor-pointer select-none"
+                  className="px-4 py-3 text-xs font-semibold text-slate-600 uppercase tracking-wider cursor-pointer select-none transition-colors hover:text-brand-700"
                   onClick={() => toggleSort('name')}
                 >
                   <span className="flex items-center gap-1">姓名 <SortIcon k="name" /></span>
                 </th>
-                <th className="px-4 py-3 text-xs font-semibold text-gray-300 uppercase tracking-wider hidden sm:table-cell">联系方式</th>
+                <th className="px-4 py-3 text-xs font-semibold text-slate-600 uppercase tracking-wider hidden sm:table-cell">联系方式</th>
                 <th
-                  className="px-4 py-3 text-xs font-semibold text-gray-300 uppercase tracking-wider cursor-pointer select-none text-center"
+                  className="px-4 py-3 text-xs font-semibold text-slate-600 uppercase tracking-wider cursor-pointer select-none text-center transition-colors hover:text-brand-700"
                   onClick={() => toggleSort('score')}
                 >
                   <span className="flex items-center justify-center gap-1">简历证据分 <SortIcon k="score" /></span>
                 </th>
-                <th className="px-4 py-3 text-xs font-semibold text-gray-300 uppercase tracking-wider">状态</th>
-                <th className="px-4 py-3 text-xs font-semibold text-gray-300 uppercase tracking-wider hidden lg:table-cell">评分理由</th>
+                <th className="px-4 py-3 text-xs font-semibold text-slate-600 uppercase tracking-wider">状态</th>
+                <th className="px-4 py-3 text-xs font-semibold text-slate-600 uppercase tracking-wider hidden lg:table-cell">评分理由</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -340,8 +340,11 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, historySa
 
               {sorted.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-12 text-center text-gray-400 text-sm">
-                    未找到符合条件的候选人。
+                  <td colSpan={6}>
+                    <div className="work-empty">
+                      <Search aria-hidden="true" className="h-8 w-8 text-slate-300" />
+                      未找到符合条件的候选人。
+                    </div>
                   </td>
                 </tr>
               )}

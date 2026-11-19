@@ -117,11 +117,11 @@ export function InterviewTranscriptImport({ batchId, candidateId, onImport, onBu
       <button type="button" className="work-button" disabled={!text.trim() || busy}
         onClick={() => void identify(text)}>{busy ? '正在识别…' : '识别问答'}</button>
     </div>
-    {notice && <p role="status" className="text-sm text-blue-900">{notice}</p>}
+    {notice && <p role="status" className="work-alert work-alert-info">{notice}</p>}
     {unresolved.length > 0 && <details className="text-sm text-slate-600">
       <summary className="cursor-pointer">未识别的对话（{unresolved.length} 段）</summary>
       {unresolved.map((line, index) => <p key={index} className="mt-2 whitespace-pre-wrap break-words">{line}</p>)}
     </details>}
-    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    {error && <p role="alert" className="work-alert work-alert-error">{error}</p>}
   </section>
 }

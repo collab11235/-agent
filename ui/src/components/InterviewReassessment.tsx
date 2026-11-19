@@ -197,8 +197,8 @@ export function InterviewReassessment({ batchId, candidateId, initial, onBusyCha
       <button type="button" className="work-button" onClick={() => changeRows(exchanges.filter((_, i) => i !== index))}>移除本题</button>
       </div>
     </details>)}
-    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-    {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
+    {error && <p role="alert" className="work-alert work-alert-error">{error}</p>}
+    {notice && <p role="status" className="work-alert work-alert-success">{notice}</p>}
     <div className="flex flex-wrap gap-2">
       <button type="button" className="work-button work-primary" disabled={Boolean(busy) || !canSave}
         onClick={() => void submit('generate')}>{busy === 'generate' ? '正在生成复评…' : record.draft || result ? '重新复评' : '生成复评'}</button>

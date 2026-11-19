@@ -48,7 +48,7 @@ export function ThemeLibrary({ items, refresh, onSelect }: {
       <div><h1 className="work-title">分析主题</h1><p className="work-muted mt-1">保存常用的核验重点，分析时一键选用。</p></div>
       <button className="work-button work-primary" onClick={() => edit(blank)} disabled={busy}>创建主题</button>
     </div>
-    {message && !draft && <p role="status" className="rounded-lg bg-blue-50 text-blue-900 p-3 text-sm">{message}</p>}
+    {message && !draft && <p role="status" className="work-alert work-alert-info">{message}</p>}
     <input className="work-input w-full" type="search" aria-label="搜索主题" placeholder="搜索主题名称或核验重点" value={search} onChange={e => setSearch(e.target.value)} />
     <div className="grid gap-4 sm:grid-cols-2">
       {rows.map(item => <article className="work-card space-y-2" key={item.id}>
@@ -90,7 +90,7 @@ export function ThemeLibrary({ items, refresh, onSelect }: {
         setMessage('已保存主题。')
       })
     }}>
-      {message && <p role="status" className="rounded-lg bg-blue-50 text-blue-900 p-3 text-sm">{message}</p>}
+      {message && <p role="status" className="work-alert work-alert-info">{message}</p>}
       <fieldset className="space-y-3" disabled={busy}>
         <label className="block text-sm font-medium">用一句话描述你想核实什么
           <textarea className="work-input block w-full mt-1" rows={2} maxLength={2000} value={description}

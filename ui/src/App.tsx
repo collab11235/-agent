@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { CheckCircle, Loader2 } from 'lucide-react'
 import { Header } from './components/Header'
 import { JobDescriptionForm } from './components/JobDescriptionForm'
 import { ResumeUpload } from './components/ResumeUpload'
@@ -79,7 +80,7 @@ export default function App() {
           {([['resume', '分析工作台'], ['job', '岗位解析'], ['history', '历史看板'], ['settings', '设置']] as const).map(([key, label]) =>
             <button key={key} type="button" aria-current={tab === key ? 'page' : undefined}
               onClick={() => key === 'history' ? openHistory() : setTab(key)}
-              className={`border-b-[3px] py-3 text-sm font-semibold whitespace-nowrap disabled:opacity-50 ${tab === key ? 'border-blue-700 text-blue-800' : 'border-transparent text-slate-600 hover:text-blue-800'}`}>{label}</button>)}
+              className={`border-b-[3px] py-3 text-sm font-semibold whitespace-nowrap transition-colors disabled:opacity-50 ${tab === key ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-600 hover:text-brand-700'}`}>{label}</button>)}
           <AnalysisTasks open={taskPanelOpen} onOpenChange={setTaskPanelOpen} uploadProgress={uploadProgress}
             submissionId={submission?.id} onView={openHistory} />
 
@@ -96,17 +97,22 @@ export default function App() {
         {tab === 'resume' && <section className="work-page pb-4">
           <h1 className="work-title">分析工作台</h1>
           <p className="work-muted mt-1">选择岗位，上传简历并查看分析结果。</p>
-          {submission && <div role="status" className="mt-4 flex flex-wrap items-center gap-3 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">
-            <strong>已提交 {submission.total} 份简历</strong>
+          {submission && <div role="status" className="work-alert work-alert-success mt-4 flex-wrap items-center">
+            <CheckCircle aria-hidden="true" className="size-5 shrink-0 text-emerald-600" />
+            <strong>已提交 {submission.total} 份简历，正在分析中</strong>
             {submission.skipped.length > 0 && <span>上传时跳过 {submission.skipped.length} 份（{submission.skipped.join('、')}）</span>}
-            <button type="button" className="work-button" onClick={() => setTaskPanelOpen(true)}>查看任务</button>
-            <button type="button" className="work-button" disabled={uploadProgress !== null} onClick={() => {
-              setSubmission(null)
-              resetSearchState()
-            }}>继续提交</button>
+            <span className="text-emerald-800">分析完成后点击「查看结果」跳转历史看板。</span>
+            <span className="flex flex-wrap gap-2">
+              <button type="button" className="work-button" onClick={() => setTaskPanelOpen(true)}>查看任务</button>
+              <button type="button" className="work-button" onClick={() => openHistory(submission.id)}>前往历史看板等待</button>
+              <button type="button" className="work-button" disabled={uploadProgress !== null} onClick={() => {
+                setSubmission(null)
+                resetSearchState()
+              }}>继续提交</button>
+            </span>
           </div>}
         </section>}
-        {uploadError && tab !== 'resume' && <p role="alert" className="work-page py-2 text-red-700">{uploadError}</p>}
+        {uploadError && tab !== 'resume' && <div className="work-page py-2"><p role="alert" className="work-alert work-alert-error">{uploadError}</p></div>}
         {tab === 'history' && <HistoryDashboard key={historyTarget.revision} initialBatch={historyTarget.batch} />}
         {tab === 'settings' && <Settings />}
         <div hidden={tab !== 'job'}>
@@ -122,8 +128,8 @@ export default function App() {
                 <button type="button" onClick={() => setTab('job')} className="work-button">管理岗位</button>
               </div>
               <div className="grid sm:grid-cols-2 gap-3">
-              <label className="block font-semibold">输入或选择岗位描述
-                <select className="mt-1 block w-full rounded-lg border p-2 text-sm"
+              <label className="block text-sm font-semibold">输入或选择岗位描述
+                <select className="work-input mt-1 block w-full"
                   value={savedJobName} disabled={loadingJob || uploadProgress !== null}
                   onChange={async e => {
                     const name = e.target.value
@@ -145,9 +151,10 @@ export default function App() {
                 </select>
               </label>
               </div>
-              {loadError && <p role="alert" className="text-sm text-red-700">{loadError}</p>}
+              {loadingJob && <p role="status" className="work-muted flex items-center gap-1.5"><Loader2 aria-hidden="true" className="size-4 animate-spin text-brand-500" />正在加载岗位…</p>}
+              {loadError && <p role="alert" className="work-alert work-alert-error">{loadError}</p>}
               {jdStructured && <p className="work-muted">{savedJobName ? '复用已保存解析 · ' : ''}{jdStructured.role_title} · {scoringSchema?.dimensions.length} 个评分维度</p>}
-              {!jdStructured && <p className="work-muted">选择已保存的岗位，或在「岗位解析」新建后继续。</p>}
+              {!jdStructured && !loadingJob && <p className="work-muted">选择已保存的岗位，或在「岗位解析」新建后继续。</p>}
             </div>
           </section>
         )}
@@ -168,7 +175,10 @@ export default function App() {
               if (progress === 0) setUploadError('')
               setUploadProgress(progress)
             }}
-            onProcessingStarted={(id, total, skipped) => setSubmission({ id, total, skipped })}
+            onProcessingStarted={(id, total, skipped) => {
+              setSubmission({ id, total, skipped })
+              setTaskPanelOpen(true)
+            }}
             onUploadFailed={setUploadError}
           />
           </div>
@@ -177,7 +187,7 @@ export default function App() {
 
       {/* Footer */}
       <footer className="border-t border-gray-200 bg-white py-3">
-        <div className="max-w-7xl mx-auto px-4 flex items-center justify-between text-xs text-gray-400">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 flex items-center justify-between text-xs text-gray-400">
           <span>简历分析 Agent</span>
         </div>
       </footer>

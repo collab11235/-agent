@@ -1,7 +1,5 @@
 # HopeWise Resume Copilot · 批量简历分析
 
-。保留上游 MIT 许可证和版权声明，见 [LICENSE](LICENSE) 与 [复用说明](NOTICE.md)。
-
 ## 运行
 
 安装 Docker 与 Docker Compose。在项目目录复制环境配置，填入 OpenAI 兼容模型配置 `XAI_API_KEY`、`XAI_BASE_URL` 和 `MODEL_NAME`，再设置 `HOPEWISE_DB_PASSWORD`，使用随机的 32 位以上十六进制密码。Compose 会启动独立 PostgreSQL，岗位和分析历史存入持久卷，数据库端口只在容器网络内可达。模型需支持 JSON 输出。默认同时处理 5 份简历，可按模型供应商的额度调整 `MAX_CONCURRENCY`。

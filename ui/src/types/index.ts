@@ -287,6 +287,7 @@ export interface HistoryCandidate extends HistoryJobVersion {
   name: string | null
   has_report: boolean
   has_original_pdf: boolean
+  has_original_docx?: boolean
   resume_fingerprint: string | null
   outcome: CandidateOutcome
   follow_up_status: FollowUpStatus

@@ -186,6 +186,10 @@ def store_job(body: SaveJobProfileRequest, *, create: bool, prior: SavedJobProfi
     job = SavedJobProfile(**payload, created_at=prior.created_at if prior else now, updated_at=now)
     if not configuration.write("jobs", job.name.lower(), job.model_dump(), create=create):
         raise HTTPException(409, "已存在同名岗位。")
+    if create:
+        board = configuration.load("history_job_board", job.name.lower())
+        if board and board.get("hidden"):
+            configuration.write("history_job_board", job.name.lower(), {**board, "hidden": False})
     return job
 
 

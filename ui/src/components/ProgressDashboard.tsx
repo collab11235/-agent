@@ -221,7 +221,7 @@ export const ProgressDashboard: React.FC<Props> = ({ sessionId, totalFiles, star
       </div>
 
       {/* Filter tabs */}
-      <div className="flex gap-2 mb-4">
+      <div className="mb-4 flex flex-wrap gap-2">
         {(['all', 'processing', 'done', 'error'] as const).map(f => (
           <button
             key={f}
@@ -313,7 +313,8 @@ export const ProgressDashboard: React.FC<Props> = ({ sessionId, totalFiles, star
         ))}
 
         {filtered.length === 0 && (
-          <div className="text-center py-12 text-gray-400 text-sm">
+          <div className="work-empty">
+            <FileText aria-hidden="true" className="h-8 w-8 text-slate-300" />
             该分类下暂无简历。
           </div>
         )}

@@ -1,5 +1,5 @@
 """
-AI AFS  |  FastAPI Application Entry Point
+HopeWise Resume Copilot  |  FastAPI Application Entry Point
 Handles REST routes + WebSocket for real-time progress.
 """
 from __future__ import annotations

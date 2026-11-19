@@ -1,4 +1,5 @@
 import { isAxiosError } from 'axios'
+import { Loader2 } from 'lucide-react'
 import { useId, useRef, useState, type ChangeEvent } from 'react'
 import { api, type parseJD } from '../api/client'
 import { WorkbenchDialog } from './WorkbenchDialog'
@@ -136,12 +137,12 @@ export function JobBatchParser({ open, onClose, onSelect }: {
           onClick={() => setEntries([...entries, { id: nextId.current++, text: '' }])}>添加岗位描述</button>
       </div>
       <p className="work-muted">每批最多 {MAX_JOBS} 份，每份最多 20,000 字符。</p>
-      {reading && <p role="status" className="work-muted">正在读取文件…</p>}
-      {parsing && <p role="status" className="work-muted">正在解析 {ready.length} 份岗位描述…</p>}
-      {uploadErrors.length > 0 && <ul role="alert" className="list-disc space-y-1 pl-5 text-sm text-red-700">
+      {reading && <p role="status" className="work-muted flex items-center gap-1.5"><Loader2 aria-hidden="true" className="size-4 animate-spin text-brand-500" />正在读取文件…</p>}
+      {parsing && <p role="status" className="work-muted flex items-center gap-1.5"><Loader2 aria-hidden="true" className="size-4 animate-spin text-brand-500" />正在解析 {ready.length} 份岗位描述…</p>}
+      {uploadErrors.length > 0 && <ul role="alert" className="work-alert work-alert-error list-disc flex-col space-y-1 pl-8">
         {uploadErrors.map((error, index) => <li key={index}>{error}</li>)}
       </ul>}
-      {requestError && <p role="alert" className="text-sm text-red-700">{requestError}</p>}
+      {requestError && <p role="alert" className="work-alert work-alert-error">{requestError}</p>}
       {entries.map((entry, index) => {
         const id = `${inputId}-${entry.id}`
         const length = [...entry.text.trim()].length

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ListTodo, X } from 'lucide-react'
+import { ListTodo, Loader2, X } from 'lucide-react'
 import { listAnalysisTasks, retryAnalysisTask, type AnalysisTask } from '../api/client'
 
 interface Props {
@@ -34,6 +34,7 @@ export function AnalysisTasks({ open, onOpenChange, uploadProgress, submissionId
   const [notifications, setNotifications] = useState<AnalysisTask[]>([])
   const [error, setError] = useState('')
   const [retrying, setRetrying] = useState('')
+  const [loaded, setLoaded] = useState(false)
   const observed = useRef(new Map<string, AnalysisTask['status']>())
   const watched = useRef(new Set<string>())
   const initialized = useRef(false)
@@ -61,6 +62,7 @@ export function AnalysisTasks({ open, onOpenChange, uploadProgress, submissionId
         observed.current = new Map(items.map(task => [task.id, task.status]))
         setTasks(items)
         setError('')
+        setLoaded(true)
         if (ready.length) setNotifications(current => [...current, ...ready])
       } catch {
         if (!stopped) setError('暂时无法获取任务，请稍后重试。')
@@ -119,16 +121,20 @@ export function AnalysisTasks({ open, onOpenChange, uploadProgress, submissionId
         <h2 className="work-heading">分析任务</h2>
         <button type="button" className="work-button" aria-label="关闭分析任务" onClick={() => onOpenChange(false)}><X size={16} /></button>
       </div>
-      {uploadLabel && <p className="mt-3 text-sm text-blue-800">{uploadLabel} · 上传完成前请保留本页面。</p>}
-      {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
-      {!tasks.length && !error && !uploadLabel && <p className="mt-4 work-muted">暂无分析任务</p>}
+      {uploadLabel && <p className="work-alert work-alert-info mt-3">{uploadLabel} · 上传完成前请保留本页面。</p>}
+      {error && <p role="alert" className="work-alert work-alert-error mt-3">{error}</p>}
+      {!loaded && !error && <p role="status" className="mt-4 work-muted flex items-center gap-1.5"><Loader2 aria-hidden="true" className="size-4 animate-spin text-brand-500" />正在加载任务…</p>}
+      {loaded && !tasks.length && !error && !uploadLabel && <p className="mt-4 work-muted">暂无分析任务</p>}
       {[{ title: '进行中', items: [...pending].reverse() }, { title: '最近任务', items: recent }].map(group =>
         group.items.length > 0 && <div className="mt-4" key={group.title}>
           <h3 className="mb-2 text-xs font-semibold text-slate-500">{group.title}</h3>
-          <ul className="space-y-2">{group.items.map(task => <li key={task.id} className="rounded-lg border border-slate-200 p-3 text-sm">
+          <ul className="space-y-2">{group.items.map(task => <li key={task.id} className="rounded-lg border border-slate-200 p-3 text-sm transition-colors hover:border-slate-300">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <strong className="break-words text-slate-900">{task.job_name}</strong>
-              <span className={task.status === 'done' && !task.failed ? 'text-emerald-700' : active(task) ? 'text-blue-800' : 'text-amber-800'}>{label(task)}</span>
+              <span className={`inline-flex items-center gap-1.5 ${task.status === 'done' && !task.failed ? 'text-emerald-700' : active(task) ? 'text-blue-800' : 'text-amber-800'}`}>
+                <span aria-hidden="true" className={`size-1.5 rounded-full ${task.status === 'done' && !task.failed ? 'bg-emerald-500' : active(task) ? 'bg-blue-500 animate-pulse' : 'bg-amber-500'}`} />
+                {label(task)}
+              </span>
             </div>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
               <span className="text-slate-600">{task.detail || (task.status === 'done' ? summary(task) : `${task.total} 份简历`)}</span>
@@ -140,7 +146,7 @@ export function AnalysisTasks({ open, onOpenChange, uploadProgress, submissionId
         </div>)}
     </section>}
 
-    {notification && <aside role="status" className="fixed bottom-4 right-3 z-50 w-[min(24rem,calc(100vw-1.5rem))] rounded-xl border border-slate-200 bg-white p-4 text-sm shadow-xl">
+    {notification && <aside role="status" className={`animate-fade-in fixed bottom-4 right-3 z-50 w-[min(24rem,calc(100vw-1.5rem))] rounded-xl border border-slate-200 border-l-4 bg-white p-4 text-sm shadow-xl ${notification.status === 'done' && !notification.failed ? 'border-l-emerald-500' : 'border-l-amber-500'}`}>
       <div className="flex items-start justify-between gap-2">
         <strong>{notification.job_name} · {label(notification)}</strong>
         <button type="button" aria-label="关闭任务提醒" className="text-slate-600" onClick={() => dismiss(notification.id)}><X size={17} /></button>

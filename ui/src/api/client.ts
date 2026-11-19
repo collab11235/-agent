@@ -123,6 +123,10 @@ export function getHistoryOriginalPdfUrl(batchId: string, candidateId: string) {
   return `${BASE}/api/history/${batchId}/candidates/${candidateId}/original.pdf`
 }
 
+export function getHistoryOriginalDocxUrl(batchId: string, candidateId: string, download = false) {
+  return `${BASE}/api/history/${batchId}/candidates/${candidateId}/original.docx${download ? '?download=true' : ''}`
+}
+
 export async function closeResumeSession(sessionId: string) {
   await api.delete(`/api/resumes/session/${sessionId}`)
 }
@@ -152,6 +156,14 @@ export async function getJobBoardSettings() {
 
 export async function saveJobBoardSettings(job: string, settings: JobBoardSettings) {
   await api.put('/api/history/job-board', settings, { params: { job } })
+}
+
+export async function deleteHistoryJob(job: string) {
+  await api.delete('/api/history/job-board', { params: { job } })
+}
+
+export async function deleteHistoryCandidate(batchId: string, candidateId: string) {
+  await api.delete(`/api/history/${batchId}/candidates/${candidateId}`)
 }
 
 export async function saveCandidateReview(batchId: string, candidateId: string, review: CandidateReview) {

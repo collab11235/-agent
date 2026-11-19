@@ -82,13 +82,13 @@ def save_batch(session: SessionInfo, candidates: list[CandidateResult], configur
                     logger.warning("original_pdf_unavailable", candidate_id=candidate_id)
                     continue
                 is_pdf = content.startswith(b"%PDF-") and Path(entry["file_name"]).suffix.lower() == ".pdf"
-                is_retry_docx = (entry["stage"] in {"error", "skipped"} and content.startswith(b"PK\x03\x04")
-                                 and Path(entry["file_name"]).suffix.lower() == ".docx")
-                if not is_pdf and not is_retry_docx:
+                is_docx = content.startswith(b"PK\x03\x04") and Path(entry["file_name"]).suffix.lower() == ".docx"
+                if not is_pdf and not is_docx:
                     continue
                 conn.execute("INSERT INTO hopewise_original_resumes VALUES (%s,%s,%s,%s)",
                              (batch_id, UUID(candidate_id), entry["file_name"], content))
                 entry["has_original_pdf"] = is_pdf
+                entry["has_original_docx"] = is_docx
                 entry["has_retry_original"] = True
             conn.execute("UPDATE hopewise_analysis_history SET details=%s WHERE id=%s", (Jsonb(payload), batch_id))
 
@@ -206,6 +206,50 @@ def delete_batch(key: UUID):
     with connection() as conn:
         _initialize(conn)
         return conn.execute("DELETE FROM hopewise_analysis_history WHERE id=%s", (key,)).rowcount == 1
+
+
+def delete_candidate(key: UUID, candidate_id: UUID) -> bool:
+    candidate_key = str(candidate_id)
+    with connection() as conn:
+        _initialize(conn)
+        row = conn.execute("SELECT details FROM hopewise_analysis_history WHERE id=%s FOR UPDATE", (key,)).fetchone()
+        if not row or not any(item["candidate_id"] == candidate_key for item in row[0]["candidates"]):
+            return False
+        details = row[0]
+        details["candidates"] = [item for item in details["candidates"] if item["candidate_id"] != candidate_key]
+        for field in ("interview_reviews", "candidate_reviews", "candidate_follow_up"):
+            details.get(field, {}).pop(candidate_key, None)
+        if details["candidates"]:
+            details["total"] = len(details["candidates"])
+            conn.execute("UPDATE hopewise_analysis_history SET details=%s WHERE id=%s", (Jsonb(details), key))
+            if conn.execute("SELECT to_regclass('hopewise_original_resumes')").fetchone()[0]:
+                conn.execute("DELETE FROM hopewise_original_resumes WHERE batch_id=%s AND candidate_id=%s",
+                             (key, candidate_id))
+        else:
+            conn.execute("DELETE FROM hopewise_analysis_history WHERE id=%s", (key,))
+        return True
+
+
+def delete_job_history(job_key: str) -> int:
+    with connection() as conn:
+        _initialize(conn)
+        if conn.execute("SELECT to_regclass('hopewise_analysis_queue')").fetchone()[0]:
+            active = conn.execute("""SELECT 1 FROM hopewise_analysis_queue
+                WHERE lower(trim(payload->>'job_name'))=%s AND status IN ('queued','running') LIMIT 1""",
+                (job_key,)).fetchone()
+            if active:
+                raise ValueError("该岗位仍有分析任务，请等待任务完成后删除。")
+        rows = conn.execute("SELECT id, details FROM hopewise_analysis_history FOR UPDATE").fetchall()
+        ids = [key for key, details in rows if
+               (details.get("configuration", {}).get("job_name") or details.get("role") or
+                details.get("title") or "").strip().lower() == job_key]
+        if ids:
+            conn.execute("DELETE FROM hopewise_analysis_history WHERE id=ANY(%s)", (ids,))
+        conn.execute("DELETE FROM hopewise_configuration WHERE category=%s AND item_key=%s",
+                     ("history_job_board", job_key))
+        conn.execute("DELETE FROM hopewise_configuration WHERE category=%s AND item_key=%s",
+                     ("jobs", job_key))
+        return len(ids)
 
 
 def save_interview_review(key: UUID, candidate_id: UUID, revision: int, values: dict) -> dict | None:

@@ -25,6 +25,7 @@ from core.logging_config import get_logger
 from core.model_settings import ModelSettingsError, get_model_config, use_model_config
 from models.schemas import (
     AnalysisTheme,
+    CandidateResult,
     StartProcessingResponse,
     ScoringSchema,
     normalize_hard_gates,
@@ -361,22 +362,54 @@ def retry_queued_task(task_id: UUID):
 @router.get("/results/{session_id}")
 async def get_session_results(session_id: str):
     session = get_session(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="找不到本次筛选记录。")
+    if session:
+        results = get_results(session_id)
+        return {
+            "session_id": session_id,
+            "status": session.status,
+            "filtered": session.filtered,
+            "progress": get_progress(session_id) if session.status == "processing" else [],
+            "theme": session.theme_title,
+            "total": session.total_files,
+            "completed": session.completed,
+            "failed": session.failed,
+            "history_saved": session.history_saved,
+            "results": [r.model_dump() for r in results],
+        }
 
-    results = get_results(session_id)
-    return {
-        "session_id": session_id,
-        "status": session.status,
-        "filtered": session.filtered,
-        "progress": get_progress(session_id) if session.status == "processing" else [],
-        "theme": session.theme_title,
-        "total": session.total_files,
-        "completed": session.completed,
-        "failed": session.failed,
-        "history_saved": session.history_saved,
-        "results": [r.model_dump() for r in results],
-    }
+    # Fallback: queue tasks close the in-memory session once done;
+    # serve the archived result from the history database so callers
+    # do not see a 404 after analysis completes.
+    if settings.DATABASE_URL:
+        try:
+            batch = await run_in_threadpool(get_batch, UUID(session_id))
+        except (psycopg.Error, ValueError):
+            batch = None
+        if batch:
+            candidates = batch.get("candidates", [])
+            results = []
+            for entry in candidates:
+                try:
+                    results.append(CandidateResult.model_validate(entry))
+                except Exception:
+                    continue
+            results.sort(key=lambda r: (r.score is not None, r.evidence_score if r.evidence_score is not None else -1),
+                         reverse=True)
+            counts = batch.get("counts", {})
+            return {
+                "session_id": session_id,
+                "status": "done",
+                "filtered": counts.get("filtered", 0),
+                "progress": [],
+                "theme": batch.get("theme", ""),
+                "total": batch.get("total", len(results)),
+                "completed": counts.get("passed", 0) + counts.get("scored", 0),
+                "failed": counts.get("other", 0),
+                "history_saved": True,
+                "results": [r.model_dump() for r in results],
+            }
+
+    raise HTTPException(status_code=404, detail="找不到本次筛选记录，请在「分析任务」或「历史看板」查看。")
 
 
 @router.get("/status/{session_id}", response_class=HTMLResponse)

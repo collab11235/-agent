@@ -12,7 +12,7 @@ function StatusBadge({ title, health }: { title: string; health: Health }) {
     checking: 'border-slate-500 bg-slate-800 text-slate-200',
   }
   return <span title={health.detail} className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-medium ${colors[health.status]}`}>
-    <span aria-hidden="true" className={`size-1.5 rounded-full ${health.status === 'ok' ? 'bg-emerald-300' : health.status === 'error' ? 'bg-red-300' : 'bg-slate-400'}`} />
+    <span aria-hidden="true" className={`size-1.5 rounded-full ${health.status === 'ok' ? 'bg-emerald-300' : health.status === 'error' ? 'bg-red-300' : 'bg-slate-400 animate-pulse'}`} />
     {title} {health.status === 'ok' ? '正常' : health.status === 'error' ? '异常' : '检测中'}
     <span className="sr-only">{health.detail}</span>
   </span>
@@ -66,11 +66,11 @@ function HeaderStatus() {
 }
 
 export function Header() {
-  return <header className="bg-slate-900 text-white">
+  return <header className="sticky top-0 z-30 bg-slate-900 text-white shadow-md">
     <div className="mx-auto max-w-6xl px-4 py-3 sm:px-6 sm:min-h-[68px] flex flex-wrap items-center gap-x-3 gap-y-2">
       <div className="flex items-center gap-3">
-        <span className="rounded-lg bg-blue-600 p-2"><FileText aria-hidden="true" size={19} /></span>
-        <span className="text-lg font-semibold">简历分析 Agent</span>
+        <span className="rounded-lg bg-brand-600 p-2"><FileText aria-hidden="true" size={19} /></span>
+        <span className="text-lg font-semibold tracking-tight">简历分析 Agent</span>
       </div>
       <HeaderStatus />
     </div>

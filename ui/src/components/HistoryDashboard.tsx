@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { isAxiosError } from 'axios'
-import { ChevronDown } from 'lucide-react'
-import { getHistoryBatch, getJobBoardSettings, listHistory, listHistoryCandidates, saveJobBoardSettings } from '../api/client'
+import { ChevronDown, Loader2 } from 'lucide-react'
+import { deleteHistoryJob, getHistoryBatch, getJobBoardSettings, listHistory, listHistoryCandidates, saveJobBoardSettings } from '../api/client'
 import type { BatchSummary, FollowUpStatus, HistoryCandidate, JobBoardSettings, WSResultMsg } from '../types'
 import { CandidateReviewDialog } from './CandidateReviewDialog'
 import { HistoryCandidateIndex, historyJobKey, latestCandidateResults } from './HistoryCandidateIndex'
@@ -88,6 +88,7 @@ export function HistoryDashboard({ initialBatch = '' }: { initialBatch?: string 
   const [review, setReview] = useState<{ batchId: string; candidate: WSResultMsg['result'] } | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+  const [pendingBatch, setPendingBatch] = useState('')
   const candidatePanel = useRef<HTMLDivElement>(null)
   const remotePreview = Boolean(import.meta.env.VITE_HOPEWISE_REMOTE_PREVIEW)
 
@@ -100,18 +101,34 @@ export function HistoryDashboard({ initialBatch = '' }: { initialBatch?: string 
 
   useEffect(() => {
     let active = true
-    void Promise.all([listHistoryCandidates(), listHistory(), getJobBoardSettings()]).then(([rows, history, board]) => {
-      if (!active) return
-      setEntries(rows)
-      setBatches(history.batches)
-      setSettings(board)
-      const source = history.batches.find(batch => batch.id === initialBatch)
-      if (source && !board[historyJobKey(source.job_name)]?.hidden) {
-        setJob(historyJobKey(source.job_name))
-        setIndex({ key: 1, batch: source.id, follow: '', band: '', scroll: true })
+    let timer: number | undefined
+    const deadline = Date.now() + 180_000
+    const load = async () => {
+      try {
+        const [rows, history, board] = await Promise.all([listHistoryCandidates(), listHistory(), getJobBoardSettings()])
+        if (!active) return
+        setEntries(rows)
+        setBatches(history.batches)
+        setSettings(board)
+        const source = history.batches.find(batch => batch.id === initialBatch)
+        if (source && !board[historyJobKey(source.job_name)]?.hidden) {
+          setPendingBatch('')
+          setJob(historyJobKey(source.job_name))
+          setIndex({ key: 1, batch: source.id, follow: '', band: '', scroll: true })
+          return
+        }
+        if (initialBatch && Date.now() < deadline) {
+          setPendingBatch(initialBatch)
+          timer = window.setTimeout(load, 3000)
+        } else {
+          setPendingBatch('')
+        }
+      } catch {
+        if (active) setMessage('历史记录暂不可用，请稍后重试。')
       }
-    }).catch(() => { if (active) setMessage('历史记录暂不可用，请稍后重试。') })
-    return () => { active = false }
+    }
+    void load()
+    return () => { active = false; if (timer) window.clearTimeout(timer) }
   }, [initialBatch])
 
   useEffect(() => {
@@ -152,6 +169,8 @@ export function HistoryDashboard({ initialBatch = '' }: { initialBatch?: string 
     settings: settings[key] ?? { display_name: sourceName, status: 'open', hidden: false },
   }))
   const visibleJobs = jobs.filter(row => !row.settings.hidden)
+  const hiddenJobsWithResults = jobs.filter(row => row.settings.hidden && (entries ?? []).some(
+    candidate => historyJobKey(candidate.job_name) === row.key))
   const jobNames = visibleJobs.map(row => ({ key: row.key, name: row.settings.display_name }))
     .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
   const keyword = jobSearch.trim().toLowerCase()
@@ -178,6 +197,15 @@ export function HistoryDashboard({ initialBatch = '' }: { initialBatch?: string 
     })
   }
 
+  function deleteJob(row: JobRow) {
+    if (!window.confirm(`彻底删除「${row.settings.display_name}」的所有历史分析记录和原始简历？此操作无法恢复。`)) return
+    void act(async () => {
+      await deleteHistoryJob(row.sourceName)
+      if (job === row.key) openList('', '', false)
+      await refresh()
+    })
+  }
+
   function openCandidate(entry: HistoryCandidate) {
     void act(async () => {
       const batch = await getHistoryBatch(entry.batch_id)
@@ -189,8 +217,18 @@ export function HistoryDashboard({ initialBatch = '' }: { initialBatch?: string 
 
   return <section className="work-page space-y-4">
     <div><h1 className="work-title">历史看板</h1><p className="work-muted">按岗位查看候选人的匹配结果与面试进度。</p></div>
-    {message && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{message}
-      <button className="ml-2 underline" onClick={() => void act(refresh)}>重试</button></p>}
+    {hiddenJobsWithResults.length > 0 && <p role="status" className="work-alert work-alert-warning">
+      {hiddenJobsWithResults.length} 个已移除岗位仍有历史分析结果。
+      <button type="button" className="ml-2 font-semibold underline underline-offset-2" onClick={() => setIncludeHidden(true)}>
+        显示已移除岗位并恢复
+      </button>
+    </p>}
+    {pendingBatch && <p role="status" className="work-alert work-alert-info">
+      <Loader2 aria-hidden="true" className="mt-0.5 size-4 shrink-0 animate-spin text-blue-600" />
+      分析任务进行中，完成后将自动展示结果，请勿关闭本页面…
+    </p>}
+    {message && <p role="alert" className="work-alert work-alert-warning">{message}
+      <button className="ml-2 font-semibold underline underline-offset-2" onClick={() => void act(refresh)}>重试</button></p>}
     {entries && <details open className="group rounded-2xl border border-slate-200 bg-white shadow-sm">
       <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-2xl px-4 py-3.5 sm:px-5">
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1"><strong className="work-heading">岗位面试统计</strong>
@@ -240,12 +278,16 @@ export function HistoryDashboard({ initialBatch = '' }: { initialBatch?: string 
                 </select></td>
                 <td className="batch-record-actions"><div className="flex flex-wrap items-center gap-1.5">
                   {row.settings.hidden
-                    ? <button type="button" className="history-action" disabled={busy || remotePreview}
+                    ? <><button type="button" className="history-action" disabled={busy || remotePreview}
                         onClick={() => void act(() => store(row, { ...row.settings, hidden: false }))}>恢复</button>
+                      <button type="button" className="history-action text-rose-700" disabled={busy || remotePreview}
+                        onClick={() => deleteJob(row)}>彻底删除</button></>
                     : <><button type="button" className="history-action border-slate-900 bg-slate-900 text-white hover:bg-slate-700" onClick={() => openList(row.key)}>查看名单</button>
                       <button type="button" className="history-action" disabled={busy || remotePreview} onClick={() => { setDraftError(''); setDraft(row) }}>编辑</button>
                       <button type="button" className="min-h-9 rounded-lg px-2 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-                        disabled={busy || remotePreview} onClick={() => hideJob(row)}>删除</button></>}
+                        disabled={busy || remotePreview} onClick={() => hideJob(row)}>移除</button>
+                      <button type="button" className="min-h-9 rounded-lg px-2 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                        disabled={busy || remotePreview} onClick={() => deleteJob(row)}>彻底删除</button></>}
                 </div></td>
               </tr>)}</tbody>
             </table>

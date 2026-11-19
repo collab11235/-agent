@@ -364,8 +364,8 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
         <input type="search" className="work-input flex-1" aria-label="搜索岗位" placeholder="搜索岗位名称" value={search} onChange={e => setSearch(e.target.value)} />
         <button type="button" className="work-button" onClick={() => { void refreshSavedJobs() }}>刷新</button>
       </div>
-      {savedJobsError && <p role="alert" className="text-sm text-red-700">{savedJobsError}</p>}
-      {loadingSavedJobs && <p className="work-muted">正在读取已保存岗位…</p>}
+      {savedJobsError && <p role="alert" className="work-alert work-alert-error">{savedJobsError}</p>}
+      {loadingSavedJobs && <p role="status" className="work-muted flex items-center gap-1.5"><Loader2 aria-hidden="true" className="size-4 animate-spin text-brand-500" />正在读取已保存岗位…</p>}
       <div className="grid gap-4 sm:grid-cols-2">
         {savedJobs.filter(item => (item.name + item.role_title).toLowerCase().includes(search.trim().toLowerCase())).map(item =>
           <article className="work-card space-y-2" key={item.name}>

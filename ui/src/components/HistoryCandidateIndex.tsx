@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { isAxiosError } from 'axios'
-import { downloadCrossBatchReports, getHistoryBatch, getHistoryReportUrl, retryHistoryCandidate, updateCandidateFollowUp } from '../api/client'
+import { Loader2 } from 'lucide-react'
+import { deleteHistoryCandidate, downloadCrossBatchReports, getHistoryBatch, getHistoryReportUrl, retryHistoryCandidate, updateCandidateFollowUp } from '../api/client'
 import type { ArchiveFormat, BatchDetail, BatchSummary, FollowUpStatus, HistoryCandidate, OutcomeStatus } from '../types'
 import { followUpLabels, HistoryCandidateTable, HistoryScoringRule } from './HistoryCandidateTable'
 const bands = { high: '优秀分档', medium: '备选', low: '岗位不匹配', unscored: '分析失败或跳过' }
@@ -117,6 +118,19 @@ export function HistoryCandidateIndex({ entries, jobNames, job, onJobChange, bat
     }
   }
 
+  async function removeCandidate(row: HistoryCandidate) {
+    if (!window.confirm(`彻底删除「${row.name || row.file_name}」的分析记录及原件？此操作无法恢复。`)) return
+    setBusy(true)
+    try {
+      await deleteHistoryCandidate(row.batch_id, row.candidate_id)
+      onRetry()
+    } catch {
+      setMessage('删除候选人失败，请重试。')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function retry(row: HistoryCandidate, file?: File) {
     if (retrying) return
     setRetrying(keyOf(row))
@@ -167,9 +181,9 @@ export function HistoryCandidateIndex({ entries, jobNames, job, onJobChange, bat
 
   return <section className="work-card space-y-3">
     <div><h2 className="work-heading">候选人名单</h2><p className="work-muted">评分沿用每份报告生成时的分数线。</p></div>
-    {message && <p role="alert" className="text-amber-900">{message} <button className="underline" onClick={() => onRetry()}>刷新</button></p>}
-    {retryNotice && <p role="status" className="rounded-lg bg-emerald-50 p-2 text-sm text-emerald-800">{retryNotice}</p>}
-    {!entries && !message && <p role="status" className="work-muted">正在加载候选人…</p>}
+    {message && <p role="alert" className="work-alert work-alert-warning">{message} <button className="font-semibold underline underline-offset-2" onClick={() => onRetry()}>刷新</button></p>}
+    {retryNotice && <p role="status" className="work-alert work-alert-success">{retryNotice}</p>}
+    {!entries && !message && <p role="status" className="work-muted flex items-center gap-1.5"><Loader2 aria-hidden="true" className="size-4 animate-spin text-brand-500" />正在加载候选人…</p>}
     <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
       <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">岗位<select aria-label="选择岗位" className="work-input" value={job} onChange={e => { onJobChange(e.target.value); selectBatch(''); showBand(''); setFollowUp(''); setSupplemented(false) }}>
         <option value="">全部岗位</option>{jobNames.map(option => <option key={option.key} value={option.key}>{option.name}</option>)}
@@ -228,12 +242,12 @@ export function HistoryCandidateIndex({ entries, jobNames, job, onJobChange, bat
       <HistoryCandidateTable label="候选人名单" selection={selection} disabled={busy}
         onSelect={(key, checked) => setSelection(current => checked ? [...current, key] : current.filter(item => item !== key))}
         rows={rows.map(row => ({ key: keyOf(row), batchId: row.batch_id, candidateId: row.candidate_id,
-          name: row.name, fileName: row.file_name, outcome: row.outcome, batch: { ...row, job_label: jobNames.find(option => option.key === historyJobKey(row.job_name))?.name ?? row.job_name }, hasReport: row.has_report, hasOriginalPdf: row.has_original_pdf,
+          name: row.name, fileName: row.file_name, outcome: row.outcome, batch: { ...row, job_label: jobNames.find(option => option.key === historyJobKey(row.job_name))?.name ?? row.job_name }, hasReport: row.has_report, hasOriginalPdf: row.has_original_pdf, hasOriginalDocx: row.has_original_docx,
           canSelect: fileCount(row) > 0,
           followUp: row.follow_up_status, followUpBusy: Boolean(savingFollowUp),
           retryAction: retryActions(row),
           onFollowUp: next => void saveFollowUp(row, next),
-          onReview: () => onReview(row) }))} />
+          onReview: () => onReview(row), onDelete: () => void removeCandidate(row) }))} />
     </>}
   </section>
 }

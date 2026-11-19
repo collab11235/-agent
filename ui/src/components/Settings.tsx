@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { isAxiosError } from 'axios'
+import { Loader2 } from 'lucide-react'
 import { api, listSavedJobs } from '../api/client'
 import type { SavedJobSummary, ScoreLines } from '../types'
 
@@ -78,7 +79,7 @@ function ModelSettings({ readOnly }: { readOnly: boolean }) {
         <h2 className="work-heading" id="model-settings-heading">模型配置</h2>
         <p className="work-muted mt-1">填写支持 OpenAI 聊天接口的模型服务。测试请求只发送一段固定文本。</p>
       </div>
-      {busy === 'load' && <p className="work-muted" role="status">正在读取模型配置…</p>}
+      {busy === 'load' && <p className="work-muted flex items-center gap-1.5" role="status"><Loader2 aria-hidden="true" className="size-4 animate-spin text-brand-500" />正在读取模型配置…</p>}
       {readOnly && <p className="work-muted">当前是只读预览。请在本机服务或可写测试版修改配置。</p>}
       <form className="space-y-4" onSubmit={event => { event.preventDefault(); void submit('save') }}>
         <fieldset disabled={locked} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -101,10 +102,10 @@ function ModelSettings({ readOnly }: { readOnly: boolean }) {
         </fieldset>
         <div className="flex flex-wrap gap-2">
           <button type="button" className="work-button" disabled={locked || !ready} onClick={() => void submit('test')}>
-            {busy === 'test' ? '正在测试…' : '测试连接'}
+            {busy === 'test' ? <><Loader2 aria-hidden="true" className="size-4 animate-spin" />正在测试…</> : '测试连接'}
           </button>
           <button type="submit" className="work-button work-primary" disabled={locked || !ready}>
-            {busy === 'save' ? '正在保存…' : '保存模型配置'}
+            {busy === 'save' ? <><Loader2 aria-hidden="true" className="size-4 animate-spin" />正在保存…</> : '保存模型配置'}
           </button>
         </div>
         <Feedback notice={notice} />
@@ -232,10 +233,10 @@ function McpSettings({ readOnly }: { readOnly: boolean }) {
       <div className="flex flex-wrap gap-2">
         <button type="button" className="work-button work-primary" disabled={!valid} onClick={() => void copy(config, '连接 JSON')}>复制连接 JSON</button>
         <button type="button" className="work-button" disabled={busy || readOnly} onClick={() => void checkConnector()}>
-          {busy ? '正在检测 MCP…' : '重新检测'}
+          {busy ? <><Loader2 aria-hidden="true" className="size-4 animate-spin" />正在检测 MCP…</> : '重新检测'}
         </button>
       </div>
-      {busy && <p className="work-muted" role="status">正在进行 MCP 握手并读取岗位…</p>}
+      {busy && <p className="work-muted flex items-center gap-1.5" role="status"><Loader2 aria-hidden="true" className="size-4 animate-spin text-brand-500" />正在进行 MCP 握手并读取岗位…</p>}
       {readOnly && <p className="work-muted">请在运行连接器的电脑上打开本地服务进行自动检测。</p>}
       {customized && <p className="work-muted">自动检测使用默认连接。自定义配置可通过下方命令检查。</p>}
       <Feedback notice={status} />
@@ -328,8 +329,11 @@ function ScoreLineSettings({ readOnly }: { readOnly: boolean }) {
           value={mismatch} disabled={busy || !loaded} onChange={event => setMismatch(event.target.value)} /></label>
       </div>
       {loaded && <p className="work-muted">{valid ? `备选范围 ${mismatch}–${excellent} 分，含两端。` : '岗位不匹配线必须低于优秀线，两个值都须为 1–99 的整数。'}{job && !custom ? ' 当前沿用全局默认。' : ''}</p>}
+      {busy && !loaded && <p role="status" className="work-muted flex items-center gap-1.5"><Loader2 aria-hidden="true" className="size-4 animate-spin text-brand-500" />正在加载分数线…</p>}
       <div className="flex flex-wrap gap-2">
-        <button type="submit" className="work-button work-primary" disabled={busy || !loaded || !valid}>保存分数线</button>
+        <button type="submit" className="work-button work-primary" disabled={busy || !loaded || !valid}>
+          {busy && loaded ? <><Loader2 aria-hidden="true" className="size-4 animate-spin" />正在保存…</> : '保存分数线'}
+        </button>
         {custom && <button type="button" className="work-button" disabled={busy} onClick={() => void save(null)}>
           {job ? '恢复使用全局默认' : '恢复默认 80 / 60'}
         </button>}
