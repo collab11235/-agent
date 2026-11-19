@@ -29,6 +29,7 @@ from models.schemas import (
     StartProcessingResponse,
     ScoringSchema,
     normalize_hard_gates,
+    confirmed_job_text,
 )
 from agents.analysis_theme import build_rubric
 from agents.match_summary import MATCH_LABELS
@@ -117,8 +118,12 @@ async def process_resumes(
     except Exception as e:
         raise HTTPException(status_code=500, detail="岗位解析失败，请重试。")
 
-    jd_dict = jd_structured.model_dump()
-    jd_dict["job_description"] = jd_text.strip()
+    try:
+        effective_text = confirmed_job_text(jd_text, jd_structured.conflicts)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    jd_dict = jd_structured.model_dump(exclude={"conflicts", "citations"})
+    jd_dict["job_description"] = effective_text
     try:
         hard_gates = normalize_hard_gates(_json.loads(hard_gates_json)) if hard_gates_json is not None else saved_hard_gates
     except (ValueError, TypeError) as exc:
@@ -328,6 +333,10 @@ async def retry_history_resume(batch_id: UUID, candidate_id: UUID, file: UploadF
         raise HTTPException(422, "补传的文件与原记录不一致，请选择原来那份简历。")
 
     os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
+    if candidate.get("screening_outcome") == "prescreen_skip":
+        job = {**job, "manual_prescreen_override": True}
+        config = {**config, "job": job, "prescreen_source": str(batch_id) + "/" + str(candidate_id),
+                  "prescreen_reason": candidate.get("screening_reason")}
     path = await save_upload_to_temp(content, suffix="." + kind)
     task_id = str(uuid4())
     files = [(path, filename, kind)]
@@ -403,11 +412,17 @@ async def get_session_results(session_id: str):
                 "progress": [],
                 "theme": batch.get("theme", ""),
                 "total": batch.get("total", len(results)),
-                "completed": counts.get("passed", 0) + counts.get("scored", 0),
-                "failed": counts.get("other", 0),
+                "completed": sum(r.stage in {"done", "review"} for r in results),
+                "failed": sum(r.stage == "error" for r in results),
                 "history_saved": True,
                 "results": [r.model_dump() for r in results],
             }
+
+        task = next((row for row in await run_in_threadpool(analysis_queue.list_tasks) if str(row["id"]) == session_id), None)
+        if task:
+            return {"session_id": session_id, "status": task["status"] if task["status"] in {"failed", "interrupted"} else "processing",
+                    "total": task["total"], "completed": task["completed"], "failed": task["failed"], "results": [],
+                    "history_saved": False, "progress": [], "queue_status": task["status"]}
 
     raise HTTPException(status_code=404, detail="找不到本次筛选记录，请在「分析任务」或「历史看板」查看。")
 

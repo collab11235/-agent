@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react'
-import { CheckCircle, Loader2 } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { CheckCircle, Loader2, LayoutDashboard, BriefcaseBusiness, History, RefreshCw, Settings as SettingsIcon, Upload } from 'lucide-react'
+import { PendingReviews, RecentCandidates } from './components/WorkbenchOverview'
 import { Header } from './components/Header'
 import { JobDescriptionForm } from './components/JobDescriptionForm'
 import { ResumeUpload } from './components/ResumeUpload'
 import { AnalysisTasks } from './components/AnalysisTasks'
 import { Settings } from './components/Settings'
 import { HistoryDashboard } from './components/HistoryDashboard'
+import { DataFlywheel } from './components/DataFlywheel'
 import { getSavedJob, listSavedJobs } from './api/client'
 import type {
   JDStructured,
@@ -13,9 +15,21 @@ import type {
   SavedJobSummary,
 } from './types'
 
+const requestedBatch = new URLSearchParams(window.location.search).get('historyBatch') ?? ''
+const initialHistoryBatch = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestedBatch) ? requestedBatch.toLowerCase() : ''
+
 export default function App() {
+  const [newJobRequest, setNewJobRequest] = useState(0)
+  const [summaryRevision, setSummaryRevision] = useState(0)
+  const [completedBatch, setCompletedBatch] = useState('')
+  const batchCompleted = useCallback((id: string) => {
+    setCompletedBatch(id)
+    setSummaryRevision(n => n + 1)
+  }, [])
+  const refreshOverview = useCallback(() => setSummaryRevision(n => n + 1), [])
+  const [flywheelFilter, setFlywheelFilter] = useState('')
   const [step, setStep] = useState<'jd' | 'upload'>('jd')
-  const [tab, setTab] = useState<'resume' | 'job' | 'history' | 'settings'>('resume')
+  const [tab, setTab] = useState<'resume' | 'job' | 'history' | 'flywheel' | 'settings'>(initialHistoryBatch ? 'history' : 'resume')
   const [saved, setSaved] = useState<SavedJobSummary[]>([])
   const [jobFocus, setJobFocus] = useState('')
   const [jobHardGates, setJobHardGates] = useState<string[]>([])
@@ -29,7 +43,7 @@ export default function App() {
   const [uploadProgress, setUploadProgress] = useState<number | null>(null)
   const [submission, setSubmission] = useState<{ id: string; total: number; skipped: string[] } | null>(null)
   const [uploadError, setUploadError] = useState('')
-  const [historyTarget, setHistoryTarget] = useState({ batch: '', revision: 0 })
+  const [historyTarget, setHistoryTarget] = useState({ batch: initialHistoryBatch, revision: 0 })
   const [taskPanelOpen, setTaskPanelOpen] = useState(false)
 
   useEffect(() => {
@@ -67,6 +81,7 @@ export default function App() {
   }
 
   function openHistory(batch = '') {
+    if (batch === completedBatch) setCompletedBatch('')
     setHistoryTarget(current => ({ batch, revision: current.revision + 1 }))
     setTaskPanelOpen(false)
     setTab('history')
@@ -74,20 +89,23 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-gray-50">
-      <Header />
-      <nav aria-label="工作台" className="border-b bg-white">
-        <div className="max-w-6xl mx-auto flex flex-wrap gap-4 sm:gap-7 px-4 sm:px-6">
-          {([['resume', '分析工作台'], ['job', '岗位解析'], ['history', '历史看板'], ['settings', '设置']] as const).map(([key, label]) =>
+      <Header>
+        <AnalysisTasks open={taskPanelOpen} onOpenChange={setTaskPanelOpen} uploadProgress={uploadProgress}
+            submissionId={submission?.id} onView={openHistory} onBatchCompleted={batchCompleted} />
+      </Header>
+      <div className="desk-layout flex-1">
+      <nav aria-label="工作台" className="desk-rail border-b bg-white">
+        <div className="desk-menu">
+          {([['resume', '分析工作台', LayoutDashboard], ['job', '岗位解析', BriefcaseBusiness], ['history', '历史看板', History], ['flywheel', '数据飞轮', RefreshCw], ['settings', '设置', SettingsIcon]] as const).map(([key, label, Icon]) =>
             <button key={key} type="button" aria-current={tab === key ? 'page' : undefined}
-              onClick={() => key === 'history' ? openHistory() : setTab(key)}
-              className={`border-b-[3px] py-3 text-sm font-semibold whitespace-nowrap transition-colors disabled:opacity-50 ${tab === key ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-600 hover:text-brand-700'}`}>{label}</button>)}
-          <AnalysisTasks open={taskPanelOpen} onOpenChange={setTaskPanelOpen} uploadProgress={uploadProgress}
-            submissionId={submission?.id} onView={openHistory} />
+              onClick={() => { setFlywheelFilter(''); if (key === 'history') openHistory(); else setTab(key) }}
+              className="desk-nav-item"><Icon size={18} aria-hidden="true" />{label}</button>)}
+
 
         </div>
       </nav>
 
-      <main className="flex-1">
+      <main className="min-w-0">
         {import.meta.env.VITE_HOPEWISE_REMOTE_PREVIEW && <div className="mx-auto max-w-6xl px-4 sm:px-6 pt-4">
           <p role="status" className="rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-900">本地预览 · 岗位、主题等配置从服务器只读加载。正式数据写入已停用。</p>
         </div>}
@@ -96,94 +114,96 @@ export default function App() {
         </div>}
         {tab === 'resume' && <section className="work-page pb-4">
           <h1 className="work-title">分析工作台</h1>
-          <p className="work-muted mt-1">选择岗位，上传简历并查看分析结果。</p>
+          <p className="work-muted mt-1">选择岗位并提交简历，或继续处理上一轮分析留下的反馈。</p>
           {submission && <div role="status" className="work-alert work-alert-success mt-4 flex-wrap items-center">
             <CheckCircle aria-hidden="true" className="size-5 shrink-0 text-emerald-600" />
-            <strong>已提交 {submission.total} 份简历，正在分析中</strong>
+            <strong>已提交 {submission.total} 份简历</strong>
             {submission.skipped.length > 0 && <span>上传时跳过 {submission.skipped.length} 份（{submission.skipped.join('、')}）</span>}
-            <span className="text-emerald-800">分析完成后点击「查看结果」跳转历史看板。</span>
-            <span className="flex flex-wrap gap-2">
-              <button type="button" className="work-button" onClick={() => setTaskPanelOpen(true)}>查看任务</button>
-              <button type="button" className="work-button" onClick={() => openHistory(submission.id)}>前往历史看板等待</button>
-              <button type="button" className="work-button" disabled={uploadProgress !== null} onClick={() => {
-                setSubmission(null)
-                resetSearchState()
-              }}>继续提交</button>
-            </span>
           </div>}
         </section>}
         {uploadError && tab !== 'resume' && <div className="work-page py-2"><p role="alert" className="work-alert work-alert-error">{uploadError}</p></div>}
-        {tab === 'history' && <HistoryDashboard key={historyTarget.revision} initialBatch={historyTarget.batch} />}
+        {tab === 'history' && completedBatch && <div className="work-page pb-0"><div role="status" className="work-alert work-alert-info justify-between items-center">
+          <span>批次 {completedBatch.slice(0, 8)} 已完成。候选人名单已请求同步，当前筛选继续生效。</span>
+          <button className="work-button" onClick={() => openHistory(completedBatch)}>查看本批结果</button>
+        </div></div>}
+        {tab === 'history' && <HistoryDashboard key={historyTarget.revision} initialBatch={historyTarget.batch} revision={summaryRevision} />}
         {tab === 'settings' && <Settings />}
+        {tab === 'flywheel' && <DataFlywheel initialStatus={flywheelFilter} />}
         <div hidden={tab !== 'job'}>
-          <JobDescriptionForm
+          <JobDescriptionForm newJobRequest={newJobRequest}
             onParsed={handleJDParsed}
             onProceed={handleProceedToUpload}
           />
         </div>
-        {tab === 'resume' && (
-          <section className="work-page py-0">
-            <div className="work-card space-y-3">
-              <div className="flex justify-between items-center gap-3"><h2 className="work-heading">本次分析</h2>
-                <button type="button" onClick={() => setTab('job')} className="work-button">管理岗位</button>
-              </div>
-              <div className="grid sm:grid-cols-2 gap-3">
-              <label className="block text-sm font-semibold">输入或选择岗位描述
-                <select className="work-input mt-1 block w-full"
-                  value={savedJobName} disabled={loadingJob || uploadProgress !== null}
-                  onChange={async e => {
-                    const name = e.target.value
-                    setLoadError('')
-                    if (!name) {
-                      resetSearchState()
-                      return
-                    }
-                    setLoadingJob(true)
-                    try {
-                      const job = await getSavedJob(name)
-                      handleJDParsed(job.jd_text, job.structured, job.scoring_schema, job.name, job.interview_focus, job.hard_gates)
-                      setStep('upload')
-                    } catch { setLoadError('加载岗位失败，请重试。') }
-                    finally { setLoadingJob(false) }
-                  }}>
-                  <option value="">选择已保存岗位</option>
-                  {saved.map(job => <option key={job.name} value={job.name}>{job.name}</option>)}
-                </select>
-              </label>
-              </div>
-              {loadingJob && <p role="status" className="work-muted flex items-center gap-1.5"><Loader2 aria-hidden="true" className="size-4 animate-spin text-brand-500" />正在加载岗位…</p>}
-              {loadError && <p role="alert" className="work-alert work-alert-error">{loadError}</p>}
-              {jdStructured && <p className="work-muted">{savedJobName ? '复用已保存解析 · ' : ''}{jdStructured.role_title} · {scoringSchema?.dimensions.length} 个评分维度</p>}
-              {!jdStructured && !loadingJob && <p className="work-muted">选择已保存的岗位，或在「岗位解析」新建后继续。</p>}
+        <div hidden={tab !== 'resume'}>
+          <div className="work-page space-y-4 pt-0">
+            <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.52fr)_minmax(0,1fr)]">
+              <section className="work-card space-y-3">
+                <div className="desk-card-heading flex justify-between items-center gap-3"><h2 className="work-heading">发起简历分析</h2>
+                  <button type="button" onClick={() => { setTab('job'); setNewJobRequest(n => n + 1) }} className="desk-link">＋ 新建岗位</button>
+                </div>
+                <div>
+                <label className="block text-sm font-semibold">选择已保存岗位
+                  <select className="work-input mt-1 block w-full"
+                    value={savedJobName} disabled={loadingJob || uploadProgress !== null}
+                    onChange={async e => {
+                      const name = e.target.value
+                      setLoadError('')
+                      if (!name) {
+                        resetSearchState()
+                        return
+                      }
+                      setLoadingJob(true)
+                      try {
+                        const job = await getSavedJob(name)
+                        handleJDParsed(job.jd_text, job.structured, job.scoring_schema, job.name, job.interview_focus, job.hard_gates)
+                        setStep('upload')
+                      } catch { setLoadError('加载岗位失败，请重试。') }
+                      finally { setLoadingJob(false) }
+                    }}>
+                    <option value="">选择已保存岗位</option>
+                    {saved.map(job => <option key={job.name} value={job.name}>{job.name}</option>)}
+                  </select>
+                </label>
+                </div>
+                {loadingJob && <p role="status" className="work-muted flex items-center gap-1.5"><Loader2 aria-hidden="true" className="size-4 animate-spin text-brand-500" />正在加载岗位…</p>}
+                {loadError && <p role="alert" className="work-alert work-alert-error">{loadError}</p>}
+                {jdStructured && <p className="work-muted">{savedJobName ? '复用已保存解析 · ' : ''}{jdStructured.role_title} · {scoringSchema?.dimensions.length} 个评分维度</p>}
+                {step === 'upload' && jdStructured && scoringSchema ? (
+                    <ResumeUpload
+                      key={savedJobName || jdText}
+                      jdText={jdText}
+                      scoringSchema={scoringSchema}
+                      interviewFocus={jobFocus}
+                      hardGates={jobHardGates}
+                      overrideHardGates={overrideHardGates}
+                      savedJobName={savedJobName}
+                      onBack={() => setTab('job')}
+                      uploading={uploadProgress !== null}
+                      onUploadProgress={progress => {
+                        if (progress === 0) setUploadError('')
+                        setUploadProgress(progress)
+                      }}
+                      onProcessingStarted={(id, total, skipped) => {
+                        setSubmission({ id, total, skipped })
+                      }}
+                      onUploadFailed={setUploadError}
+                    />
+                ) : <><div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-5 text-center">
+                  <Upload aria-hidden="true" size={26} className="mx-auto mb-1 text-slate-400" />
+                  <strong className="text-sm">简历文件</strong><p className="work-muted">选好岗位后，即可添加 PDF 或 DOCX 简历。</p>
+                </div>
+                <div className="flex items-center justify-between"><span className="work-muted">尚未选择简历</span>
+                  <button type="button" className="work-button work-primary" disabled>提交分析</button></div>
+                </>}
+              </section>
+              {tab === 'resume' && <PendingReviews key={summaryRevision} onOpen={() => { setFlywheelFilter('pending_review'); setTab('flywheel') }} />}
             </div>
-          </section>
-        )}
-
-        {step === 'upload' && jdStructured && scoringSchema && (
-          <div hidden={tab !== 'resume'}>
-          <ResumeUpload
-            key={savedJobName || jdText}
-            jdText={jdText}
-            scoringSchema={scoringSchema}
-            interviewFocus={jobFocus}
-            hardGates={jobHardGates}
-            overrideHardGates={overrideHardGates}
-            savedJobName={savedJobName}
-            onBack={() => setTab('job')}
-            uploading={uploadProgress !== null}
-            onUploadProgress={progress => {
-              if (progress === 0) setUploadError('')
-              setUploadProgress(progress)
-            }}
-            onProcessingStarted={(id, total, skipped) => {
-              setSubmission({ id, total, skipped })
-              setTaskPanelOpen(true)
-            }}
-            onUploadFailed={setUploadError}
-          />
+            {tab === 'resume' && <RecentCandidates revision={summaryRevision} onHistory={() => openHistory()} onReviewClosed={refreshOverview} />}
           </div>
-        )}
+        </div>
       </main>
+      </div>
 
       {/* Footer */}
       <footer className="border-t border-gray-200 bg-white py-3">

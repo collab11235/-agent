@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { AxiosError } from 'axios'
+import { JobRequirementsReview } from './JobRequirementsReview'
 import { WorkbenchDialog } from './WorkbenchDialog'
 import { JobBatchParser, type ParsedJob } from './JobBatchParser'
 import { ChevronRight, Loader2, Plus, Trash2 } from 'lucide-react'
-import { deleteSavedJob, getSavedJob, listSavedJobs, parseJD, previewJD, saveJobProfile } from '../api/client'
+import { api, deleteSavedJob, getSavedJob, listSavedJobs, parseJD, previewJD, saveJobProfile } from '../api/client'
 import type {
   JDStructured,
   SavedJobSummary,
@@ -13,6 +14,7 @@ import type {
 } from '../types'
 
 interface Props {
+  newJobRequest?: number
   onParsed: (jdText: string, structured: JDStructured, schema: ScoringSchema, savedName?: string, interviewFocus?: string, hardGates?: string[], overrideHardGates?: boolean) => void
   onProceed: (schema: ScoringSchema) => void
 }
@@ -56,7 +58,7 @@ const seniorityLabels: Record<string, string> = {
 }
 
 
-export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => {
+export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed, newJobRequest = 0 }) => {
   const [jdText, setJdText] = useState('')
   const [search, setSearch] = useState('')
   const [editorOpen, setEditorOpen] = useState(false)
@@ -74,6 +76,9 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
   const [savedText, setSavedText] = useState('')
   const [loadingSavedJob, setLoadingSavedJob] = useState(false)
   const [dims, setDims] = useState<ScoringDimension[]>([])
+  const [resolving, setResolving] = useState(false)
+  const [resolutionError, setResolutionError] = useState('')
+  const pending = Boolean(preview?.conflicts?.some(conflict => !conflict.selected))
   const [scoreSource, setScoreSource] = useState<ScoringSchema['generation_source']>(null)
   const [anchorDrafts, setAnchorDrafts] = useState<Map<string, string>>(() => new Map())
   const [showAddForm, setShowAddForm] = useState(false)
@@ -86,6 +91,12 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
   const [interviewFocus, setInterviewFocus] = useState('')
   const [summary, setSummary] = useState('')
   const [requiredSkills, setRequiredSkills] = useState('')
+  const [screenText, setScreenText] = useState('')
+  const [skipUnrelated, setSkipUnrelated] = useState(false)
+  const [screenBusy, setScreenBusy] = useState(false)
+  const [screenNote, setScreenNote] = useState('')
+  const conditions = [...new Set(nonEmptyLines(screenText))]
+  const invalidScreen = conditions.length > 10 || conditions.some(row => [...row].length > 200)
   const [hardGateText, setHardGateText] = useState('')
   const [quick, setQuick] = useState<JDStructured | null>(null)
   const [quickLoading, setQuickLoading] = useState(false)
@@ -133,8 +144,12 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
   }
 
   const applyParsedJD = (text: string, structured: JDStructured, schema: ScoringSchema, brief = '', focus = '') => {
+    setResolutionError('')
     setJdText(text)
     setPreview(structured)
+    setScreenText((structured.prescreen?.conditions ?? []).join('\n'))
+    setSkipUnrelated(Boolean(structured.prescreen?.skip_unrelated))
+    setScreenNote('')
     setDims(schema.dimensions)
     setScoreSource(schema.generation_source)
     setAnchorDrafts(new Map())
@@ -152,7 +167,7 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!jdText.trim()) return
-    if (preview) {
+    if (preview && (preview.citations?.length || preview.conflicts?.length)) {
       setSaveSuccess('岗位原文未变化，继续使用当前解析。')
       resultHeading.current?.focus({ preventScroll: true })
       resultHeading.current?.scrollIntoView({ block: 'start' })
@@ -160,16 +175,16 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
     }
     setLoading(true)
     setError(null)
-    setPreview(null)
-    setDims([])
-    setAnchorDrafts(new Map())
-    setShowAddForm(false)
     setSaveError(null)
     setSaveSuccess(null)
     try {
       const res = await parseJD(jdText)
       revealParsed.current = true
-      applyParsedJD(jdText, res.structured, res.scoring_schema, res.summary)
+      if (preview) {
+        setPreview({ ...preview, citations: res.structured.citations, conflicts: res.structured.conflicts })
+      } else {
+        applyParsedJD(jdText, res.structured, res.scoring_schema, res.summary)
+      }
       if (editingSavedJob) setSaveName(editingSavedJob)
     } catch (err: unknown) {
       const detail = err instanceof AxiosError ? err.response?.data?.detail : null
@@ -224,6 +239,10 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
       setSavedJobsError('删除岗位失败，请重试。')
     }
   }
+
+  useEffect(() => {
+    if (newJobRequest) startNewJob()
+  }, [newJobRequest])
 
   function startNewJob() {
     setEditorOpen(true)
@@ -305,22 +324,69 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
     setShowAddForm(false)
   }
 
+  async function confirmRequirement(index: number, choice: string) {
+    if (!preview || resolving || loading || saveLoading) return false
+    const conflicts = (preview.conflicts ?? []).map((item, i) => i === index ? { ...item, selected: choice } : item)
+    if (conflicts.some(item => !item.selected)) {
+      setPreview({ ...preview, conflicts })
+      return true
+    }
+    setResolving(true)
+    setResolutionError('')
+    try {
+      const res = await parseJD(jdText, conflicts)
+      setPreview(res.structured)
+      setScreenText('')
+      setSkipUnrelated(false)
+      setScreenNote('岗位要求已更新，请重新核对初筛条件。')
+      setRequiredSkills(res.structured.required_skills.join('\n'))
+      setDims(res.scoring_schema.dimensions)
+      setScoreSource(res.scoring_schema.generation_source)
+      setAnchorDrafts(new Map())
+      setSummary(res.summary)
+      setSaveSuccess(null)
+      return true
+    } catch (error) {
+      const detail = error instanceof AxiosError ? error.response?.data?.detail : null
+      setResolutionError(typeof detail === 'string' ? detail : '更新岗位要求失败，请重新确认。')
+      return false
+    } finally { setResolving(false) }
+  }
+
+  async function generateScreen() {
+    if (!preview || pending || screenBusy) return
+    setScreenBusy(true)
+    setScreenNote('')
+    try {
+      const res = await api.post<{ conditions: string[] }>('/api/jobs/prescreen/defaults', { jd_text: jdText, conflicts: preview.conflicts })
+      setScreenText(res.data.conditions.join('\n'))
+      setScreenNote(res.data.conditions.length ? '建议已填入，编辑后保存岗位即可生效。' : '岗位原文没有明确的初筛条件，可手动填写。')
+    } catch { setScreenNote('生成失败，当前条件仍保留，可重试或手动填写。') }
+    finally { setScreenBusy(false) }
+  }
+
   const structuredForUse = (structured: JDStructured) => ({
     ...structured,
-    required_skills: [...new Set(requiredSkills.split(/[\n、，]/).map(skill => skill.trim()).filter(Boolean))],
+    prescreen: { conditions, skip_unrelated: skipUnrelated },
+    required_skills: [...new Set(nonEmptyLines(requiredSkills))],
   })
 
-  const handleProceed = () => {
-    if (!preview || hardGateError || anchorErrors.size) return
-    const savedName = jdText.trim() === savedText.trim() ? editingSavedJob : undefined
+  const handleProceed = async () => {
+    if (!preview || invalidScreen || screenBusy || pending || resolving || hardGateError || anchorErrors.size) return
+    let savedName = jdText.trim() === savedText.trim() ? editingSavedJob : undefined
     const schema = configuredSchema()
+    if (preview.conflicts?.length || conditions.length || skipUnrelated || preview.prescreen?.conditions.length || preview.prescreen?.skip_unrelated) {
+      const saved = await handleSaveJob()
+      if (!saved) return
+      savedName = saved.name
+    }
     onParsed(jdText, structuredForUse(preview), schema, savedName, interviewFocus, hardGates, true)
     setEditorOpen(false)
     onProceed(schema)
   }
 
   const handleSaveJob = async () => {
-    if (!preview || !jdText.trim() || !saveName.trim() || !totalOk || hardGateError || anchorErrors.size) return
+    if (!preview || invalidScreen || screenBusy || pending || resolving || !jdText.trim() || !saveName.trim() || !totalOk || hardGateError || anchorErrors.size) return
     setSaveLoading(true)
     setSaveError(null)
     setSaveSuccess(null)
@@ -338,6 +404,7 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
       setEditingSavedJob(job.name)
       setSavedText(job.jd_text)
       await refreshSavedJobs()
+      return job
     } catch (err: unknown) {
       if (err instanceof AxiosError) {
         const detail = err.response?.data?.detail
@@ -381,13 +448,16 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
       </div>
       {!loadingSavedJobs && !savedJobs.some(item => (item.name + item.role_title).toLowerCase().includes(search.trim().toLowerCase())) &&
         <p className="work-muted">没有符合条件的岗位。</p>}
-      {viewJob && <WorkbenchDialog title={viewJob.name} description="已保存的岗位配置" busy={loadingSavedJob} onClose={() => setViewJob(null)}
+      {viewJob && <WorkbenchDialog title={viewJob.name} wide description="已保存的岗位配置" busy={loadingSavedJob} onClose={() => setViewJob(null)}
         footer={<><button className="work-button" onClick={() => void handleLoadSavedJob(viewJob.name)}>编辑岗位</button>
           <button className="work-button work-primary" onClick={() => { const job = viewJob; setViewJob(null); onParsed(job.jd_text, job.structured, job.scoring_schema, job.name, job.interview_focus, job.hard_gates); onProceed(job.scoring_schema) }}>使用岗位</button></>}>
         <div className="space-y-4">
           <section className="work-card"><h3 className="work-heading">岗位总结</h3><p className="work-muted mt-1">{viewJob.summary || viewJob.structured.role_title}</p></section>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <section className="work-card"><h3 className="work-heading">必备技能</h3><p className="work-muted mt-1">{viewJob.structured.required_skills.join('、') || '未填写'}</p></section>
+          <section className="work-card"><h3 className="work-heading">自动初筛</h3>
+            <p className="work-muted whitespace-pre-line">{viewJob.structured.prescreen?.conditions.join('\n') || '未设置必备初筛条件'}</p>
+            {viewJob.structured.prescreen?.skip_unrelated && <p className="work-muted">同时跳过已披露经历方向明显不相关的简历</p>}</section>
+          <JobRequirementsReview text={viewJob.jd_text} job={viewJob.structured} />
+          <div>
             <section className="work-card">
               <h3 className="work-heading">已确认硬门槛</h3>
               {viewJob.hard_gates?.length
@@ -395,7 +465,7 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
                 : <p className="work-muted mt-1">未设置</p>}
             </section>
           </div>
-          <section className="work-card"><h3 className="work-heading">评分权重</h3><ul className="divide-y divide-slate-100 mt-2">
+          <details className="work-card"><summary className="cursor-pointer font-semibold">建议评分表 · {viewJob.scoring_schema.dimensions.length} 个维度</summary><ul className="divide-y divide-slate-100 mt-2">
             {viewJob.scoring_schema.dimensions.map(d => (
               <li key={d.name} className="py-2 text-sm">
                 <div className="flex justify-between gap-3"><span>{d.label}</span><strong>{d.max_points} 分</strong></div>
@@ -404,18 +474,19 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
                 )}
               </li>
             ))}
-          </ul></section>
+          </ul></details>
           {viewJob.interview_focus && <section className="work-card"><h3 className="work-heading">岗位面试重点</h3><p className="work-muted whitespace-pre-wrap">{viewJob.interview_focus}</p></section>}
-          <details className="work-card"><summary className="cursor-pointer font-medium text-blue-800">查看原始岗位描述</summary><p className="whitespace-pre-wrap work-muted mt-2">{viewJob.jd_text}</p></details>
+
         </div>
       </WorkbenchDialog>}
       <JobBatchParser open={batchOpen} onClose={() => setBatchOpen(false)} onSelect={reviewBatchJob} />
       {editorOpen && <WorkbenchDialog title={editingSavedJob ? '编辑岗位' : '新建岗位'}
         wide
         description="已有解析可直接调整；只在岗位原文变化后重新提取。"
-        busy={loading || quickLoading || saveLoading} onClose={() => setEditorOpen(false)}
-        footer={<><button className="work-button" onClick={() => setEditorOpen(false)} disabled={loading || saveLoading}>取消</button>
-          <button className="work-button work-primary" disabled={!totalOk || !preview || !saveName.trim() || loading || saveLoading || Boolean(hardGateError) || anchorErrors.size > 0} onClick={() => void handleSaveJob()}>{saveLoading ? '正在保存…' : '保存岗位'}</button></>}>
+        busy={loading || quickLoading || saveLoading || resolving || screenBusy} onClose={() => setEditorOpen(false)}
+        footer={<><button className="work-button" onClick={() => setEditorOpen(false)} disabled={loading || saveLoading || resolving || screenBusy}>取消</button>
+          <button className="work-button work-primary" disabled={invalidScreen || screenBusy || pending || resolving || !totalOk || !preview || !saveName.trim() || loading || saveLoading || Boolean(hardGateError) || anchorErrors.size > 0} onClick={() => void handleSaveJob()}>{saveLoading ? '正在保存…' : '保存岗位'}</button></>}>
+      <fieldset disabled={resolving || saveLoading || screenBusy} className="min-w-0">
       <form onSubmit={handleSubmit} className="work-card space-y-4">
         <textarea
           value={jdText}
@@ -454,19 +525,38 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
             {loading ? (
               <><Loader2 className="w-4 h-4 animate-spin" /> 正在解析岗位描述…</>
             ) : (
-              <>解析岗位描述 <ChevronRight className="w-4 h-4" /></>
+              <>{preview && !preview.citations?.length && !preview.conflicts?.length ? '补全原文对照' : '解析岗位描述'} <ChevronRight className="w-4 h-4" /></>
             )}
           </button>
         </div>
       </form>
 
+      </fieldset>
       {preview && (
         <div className="mt-8 space-y-4">
-          <div className="rounded-xl border border-blue-200 bg-blue-50 p-5">
+          <h3 ref={resultHeading} tabIndex={-1} className="work-heading scroll-mt-4">{preview.role_title}</h3>
+          <JobRequirementsReview text={jdText} job={{ ...preview, required_skills: nonEmptyLines(requiredSkills) }} busy={loading || resolving || saveLoading || screenBusy} onConfirm={confirmRequirement} />
+          <section className="work-card space-y-2">
+            <div className="flex items-center justify-between gap-2"><h3 className="work-heading">自动初筛</h3>
+              <button type="button" className="work-button" disabled={pending || resolving || saveLoading || screenBusy}
+                onClick={generateScreen}>{screenBusy ? '正在生成…' : '生成默认初筛条件'}</button></div>
+            <label className="block text-sm">初筛条件（每行一条）
+              <textarea className="work-input mt-1 block w-full" rows={3} value={screenText} disabled={screenBusy || resolving || saveLoading}
+                onChange={e => setScreenText(e.target.value)} placeholder="例如：能到客户现场交付" /></label>
+            <p className="work-muted">明确冲突才跳过完整分析。缺少证据继续分析；不填条件且关闭下方选项时直接完整分析。</p>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={skipUnrelated} disabled={resolving || saveLoading}
+              onChange={e => setSkipUnrelated(e.target.checked)} />同时跳过已披露经历方向明显不相关的简历</label>
+            {invalidScreen && <p role="alert">最多 10 条条件，每条最多 200 字。</p>}
+            {screenNote && <p role="status" className="work-muted">{screenNote}</p>}
+          </section>
+          {Boolean(preview.conflicts?.length) && <p className="work-muted">{pending ? '请确认各处歧义，系统将按最终要求重新生成建议评分表。' : '修改已确认要求后，将重新生成建议评分表。'}</p>}
+          {resolutionError && <p role="alert" className="work-alert work-alert-error">{resolutionError}</p>}
+          <details className="work-card"><summary className="cursor-pointer font-semibold">建议评分表 · {dims.length} 个维度 · {total} 分</summary>
+          <div className="mt-3 rounded-xl border border-blue-200 bg-blue-50 p-5">
             <div className="mb-2 flex flex-wrap items-start justify-between gap-3">
               <div>
                 {!showingSavedScoring && <p role="status" className="text-sm font-semibold text-emerald-700">岗位解析完成</p>}
-                <h3 ref={resultHeading} tabIndex={-1} className="scroll-mt-10 text-xl font-bold text-slate-900 focus-visible:outline-none sm:text-2xl">评分标准</h3>
+                <h4 className="font-bold">评分标准</h4>
                 <p className="mt-1 text-sm font-medium text-blue-800">
                   {showingSavedScoring ? '已保存的岗位配置' : scoreSource ? scoreSourceLabel[scoreSource] : '按岗位描述生成的建议'}
                 </p>
@@ -605,7 +695,9 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
             )}
           </div>
 
-          <div className="rounded-xl border border-green-200 bg-green-50 p-5">
+          </details>
+          <details className="work-card"><summary className="cursor-pointer font-semibold">其他岗位配置</summary>
+          <div className="mt-3 space-y-3">
             <h3 className="mb-3 text-lg font-semibold text-green-900">岗位要求</h3>
             <label className="block text-sm mb-3">岗位总结
               <textarea value={summary} maxLength={2500} onChange={e => setSummary(e.target.value)}
@@ -660,6 +752,7 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
             {hardGateError && <p id="job-hard-gates-error" role="alert" className="text-xs text-red-700">{hardGateError}</p>}
           </section>
 
+          </details>
           <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5">
             <div className="flex items-start justify-between gap-4">
               <div>
@@ -690,10 +783,10 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed }) => 
             <button
               type="button"
               onClick={handleProceed}
-              disabled={!totalOk || dims.length === 0 || Boolean(hardGateError) || saveLoading || anchorErrors.size > 0}
+              disabled={invalidScreen || screenBusy || pending || resolving || !totalOk || dims.length === 0 || Boolean(hardGateError) || saveLoading || anchorErrors.size > 0}
               className="flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-600 text-white font-semibold text-sm hover:bg-brand-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-md"
             >
-              确认配置，上传简历 <ChevronRight className="w-4 h-4" />
+              {preview.conflicts?.length ? '保存并上传简历' : '确认配置，上传简历'} <ChevronRight className="w-4 h-4" />
             </button>
           </div>
         </div>

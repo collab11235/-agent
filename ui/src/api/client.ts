@@ -6,8 +6,8 @@ const BASE = import.meta.env.VITE_API_URL || ''
 
 export const api = axios.create({ baseURL: BASE })
 
-export async function parseJD(jdText: string) {
-  const res = await api.post('/api/jobs/parse', { jd_text: jdText })
+export async function parseJD(jdText: string, conflicts?: JDStructured['conflicts']) {
+  const res = await api.post('/api/jobs/parse', { jd_text: jdText, conflicts })
   return res.data as { jd_id: string; structured: JDStructured; scoring_schema: ScoringSchema; summary: string }
 }
 
@@ -73,6 +73,7 @@ export async function processResumes(
 }
 
 export type AnalysisTask = {
+  archived_at?: string
   id: string
   job_name: string
   status: 'queued' | 'running' | 'done' | 'failed' | 'interrupted'
@@ -159,7 +160,7 @@ export async function saveJobBoardSettings(job: string, settings: JobBoardSettin
 }
 
 export async function deleteHistoryJob(job: string) {
-  await api.delete('/api/history/job-board', { params: { job } })
+  await api.delete('/api/history/job-board', { params: { job, keep_profile: true } })
 }
 
 export async function deleteHistoryCandidate(batchId: string, candidateId: string) {

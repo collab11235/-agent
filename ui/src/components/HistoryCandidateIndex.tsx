@@ -159,7 +159,7 @@ export function HistoryCandidateIndex({ entries, jobNames, job, onJobChange, bat
         : legacyOriginal && item.batch_id === row.batch_id && item.file_name === legacyOriginal))
     const existing = row.resume_fingerprint ? reports[0] : reports.length === 1 ? reports[0] : undefined
     const readOnly = Boolean(import.meta.env.VITE_HOPEWISE_REMOTE_PREVIEW)
-    const label = duplicate ? '强制重新分析' : '重新分析'
+    const label = row.screening_outcome === 'prescreen_skip' ? '继续分析' : duplicate ? '强制重新分析' : '重新分析'
     return <div className="flex flex-wrap items-center gap-1.5">
       {existing && <a className="history-action" href={getHistoryReportUrl(existing.batch_id, existing.candidate_id, 'html')}
         target="_blank" rel="noreferrer">查看已有结果</a>}
@@ -239,15 +239,15 @@ export function HistoryCandidateIndex({ entries, jobNames, job, onJobChange, bat
     </div>}
     {!rows.length && entries && <p className="work-muted">没有符合筛选条件的候选人。</p>}
     {!!rows.length && <><p role="status" className="work-muted">共 {rows.length} 份结果</p>
-      <HistoryCandidateTable label="候选人名单" selection={selection} disabled={busy}
+      <HistoryCandidateTable onRestored={onRetry} label="候选人名单" selection={selection} disabled={busy}
         onSelect={(key, checked) => setSelection(current => checked ? [...current, key] : current.filter(item => item !== key))}
         rows={rows.map(row => ({ key: keyOf(row), batchId: row.batch_id, candidateId: row.candidate_id,
-          name: row.name, fileName: row.file_name, outcome: row.outcome, batch: { ...row, job_label: jobNames.find(option => option.key === historyJobKey(row.job_name))?.name ?? row.job_name }, hasReport: row.has_report, hasOriginalPdf: row.has_original_pdf, hasOriginalDocx: row.has_original_docx,
+          name: row.name, fileName: row.file_name, outcome: row.outcome, batch: { ...row, job_label: jobNames.find(option => option.key === historyJobKey(row.job_name))?.name ?? row.job_name }, hasReport: row.has_report, fingerprint: row.resume_fingerprint, hasOriginalPdf: row.has_original_pdf, hasOriginalDocx: row.has_original_docx,
           canSelect: fileCount(row) > 0,
           followUp: row.follow_up_status, followUpBusy: Boolean(savingFollowUp),
           retryAction: retryActions(row),
           onFollowUp: next => void saveFollowUp(row, next),
-          onReview: () => onReview(row), onDelete: () => void removeCandidate(row) }))} />
+          onReview: () => onReview(row), onDelete: import.meta.env.VITE_HOPEWISE_REMOTE_PREVIEW ? undefined : () => void removeCandidate(row) }))} />
     </>}
   </section>
 }

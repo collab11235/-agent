@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from core.config import get_settings
 from core.logging_config import get_logger
 from core.model_settings import get_model_config, use_model_config
-from models.schemas import JobDescriptionStructured, ScoringSchema
+from models.schemas import JobDescriptionStructured, ScoringSchema, confirmed_job_text
 from agents.llm_client import build_chain, invoke_with_retry
 from agents.scoring_schema_agent import generate_scoring_schema
 
@@ -47,7 +47,7 @@ async def parse_job_description(jd_text: str) -> tuple[str, JobDescriptionStruct
     config = get_model_config()
 
     # ── Cache hit ──────────────────────────────────────────────────────────────
-    cache_key = f"jd:zh-CN:{config.cache_key}:{jd_id}"
+    cache_key = f"jd:cited-v1:zh-CN:{config.cache_key}:{jd_id}"
     if cache_key in _cache:
         logger.info("jd_cache_hit", jd_id=jd_id)
         cached_dict = _cache[cache_key]
@@ -62,6 +62,13 @@ async def parse_job_description(jd_text: str) -> tuple[str, JobDescriptionStruct
             structured = JobDescriptionStructured.model_validate({
                 key: value for key, value in raw_output.items() if value is not None or key not in _COLLECTION_FIELDS
             })
+            structured.prescreen = type(structured.prescreen)()
+            structured.citations = [ref for ref in structured.citations if ref.quote.strip() and ref.quote in jd_text]
+            # Only a person can choose a reading, including when the model supplied one.
+            for conflict in structured.conflicts:
+                conflict.selected = None
+            if structured.conflicts:
+                confirmed_job_text(jd_text, [c.model_copy(update={"selected": c.quotes[0]}) for c in structured.conflicts])
         except ValidationError as e:
             logger.error("jd_validation_error", jd_id=jd_id, issues=e.error_count())
             raise
@@ -74,5 +81,5 @@ async def parse_job_description(jd_text: str) -> tuple[str, JobDescriptionStruct
         logger.info("jd_parsed_and_cached", jd_id=jd_id, role=structured.role_title)
 
     with use_model_config(config):
-        scoring_schema = await generate_scoring_schema(structured, jd_id)
+        scoring_schema = await generate_scoring_schema(structured, "cited-v1:" + jd_id)
     return jd_id, structured, scoring_schema

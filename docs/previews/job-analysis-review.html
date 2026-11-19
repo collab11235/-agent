@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>岗位解析 · AI 应用开发工程师</title>
+  <style>
+    :root { color-scheme:light; --ink:#18283e; --muted:#536880; --line:#d9e2ed; --blue:#394fc0; --paper:#fff; --bg:#f3f6fa; --amber:#89571b }
+    * { box-sizing:border-box }
+    body { margin:0; min-width:960px; background:var(--bg); color:var(--ink); font:15px/1.6 Inter,"Microsoft YaHei",system-ui,sans-serif }
+    h1,h2,h3,p,blockquote { margin:0 }
+    h1 { font-size:32px; line-height:1.3; letter-spacing:-.035em }
+    h2 { font-size:20px; letter-spacing:-.02em }
+    h3 { font-size:15px }
+    button,input { font:inherit }
+    button,summary,label:has(input) { cursor:pointer }
+    button { border:0 }
+    button:focus-visible,summary:focus-visible,input:focus-visible { outline:3px solid #627dda; outline-offset:3px }
+    header { background:#15243b; color:white }
+    .top,main { max-width:1320px; margin:auto; padding-inline:clamp(28px,4vw,64px) }
+    .top,.brand,.section-head,.title-row,.card-head,.item,.rubric-head { display:flex; align-items:center }
+    .top,.section-head,.title-row,.card-head,.rubric-head { justify-content:space-between; gap:16px }
+    .top { height:60px }
+    .brand { gap:12px; font-size:18px; font-weight:700 }
+    .brand small { font-size:14px; color:#d7e2f5; border-left:1px solid #55657b; padding-left:13px; font-weight:500 }
+    .mark { width:29px; height:30px; border-radius:7px; background:#5869d9; display:grid; place-items:center }
+    .mark::after { content:""; width:10px; height:14px; border:1.5px solid white; border-radius:2px; background:linear-gradient(white,white) 2px 4px/6px 1px no-repeat,linear-gradient(white,white) 2px 8px/4px 1px no-repeat }
+    .top-note { font-size:13px; color:#d7e2f5 }
+    main { padding-block:30px 52px }
+    .title-row { margin-bottom:22px }
+    .title-row p,.muted { color:var(--muted); font-size:14px }
+    .title-row p { margin-top:5px }
+    .jump,.source-link,.text-btn { font-size:13px; font-weight:650; border-radius:6px; padding:4px 8px; color:var(--blue); background:#eef2ff; white-space:nowrap }
+    .jump { padding:7px 12px; text-decoration:none; color:var(--amber); background:#fff5df; border:1px solid #e9ce96 }
+    .jump.done { color:#17634e; border-color:#b7d7c9; background:#ecf7f1 }
+    .columns { display:grid; grid-template-columns:minmax(0,1.19fr) minmax(0,1fr); align-items:start; gap:20px }
+    .panel { background:var(--paper); border:1px solid var(--line); border-radius:14px; box-shadow:0 2px 7px #1d365008 }
+    .card-head { padding:17px 22px; border-bottom:1px solid var(--line) }
+    .card-head span,.rubric-meta { color:var(--muted); font-size:13px }
+    .group { margin:0 22px; padding:15px 0 13px }
+    .group+.group { border-top:1px solid #e6ebf2 }
+    .group h3 { display:flex; align-items:center; gap:8px; margin-bottom:3px }
+    .group h3::before { content:""; width:4px; height:15px; border-radius:9px; background:var(--tone) }
+    .item { justify-content:space-between; gap:10px; padding:5px 0; font-size:14px }
+    .source-link { background:transparent; font-weight:500; padding:3px 5px }
+    .source-link:hover,.source-link.selected { background:#edf1ff }
+    .source { position:sticky; top:15px; overflow:hidden }
+    .source .card-head { background:#f8fafd }
+    .document { padding:15px 16px 18px }
+    .source-group { color:var(--muted); font-size:12px; letter-spacing:.08em; margin:10px 8px 3px }
+    .line { display:grid; grid-template-columns:25px 1fr; gap:6px; padding:6px 8px; border-left:3px solid transparent; border-radius:4px; font-size:14px }
+    .number { font:12px/1.95 Consolas,monospace; color:#728097 }
+    .line.marked { background:#eef2ff; border-left-color:#576bd3 }
+    .line.marked .number { color:var(--blue); font-weight:bold }
+    .conflict { margin-top:16px; padding:18px 22px; border-color:#e7cd9e; background:#fffcf6; scroll-margin:16px }
+    .conflict h2 { font-size:17px }
+    .conflict .status { color:var(--amber); font-weight:650; font-size:13px }
+    .conflict.resolved { border-color:#bbd9cd; background:#f6fbf8 }
+    .conflict.resolved .status { color:#19694d }
+    .citations { display:grid; gap:5px; margin:11px 0 }
+    blockquote { padding-left:10px; border-left:2px solid #dfc69c; font-size:14px }
+    blockquote button { margin-left:4px }
+    fieldset { border:0; padding:0; margin:12px 0 }
+    legend { padding:0; font-weight:600; font-size:14px }
+    .choices { display:flex; flex-wrap:wrap; gap:8px; margin-top:6px }
+    .choices label { background:#fff; border:1px solid #d0d8e3; padding:6px 9px; border-radius:7px; font-size:14px }
+    .choices label:has(:checked) { border-color:var(--blue); background:#eff2ff }
+    input { accent-color:var(--blue); vertical-align:middle; margin:0 5px 2px 0 }
+    .primary { color:white; background:var(--blue); padding:7px 13px; border-radius:7px; font-weight:600; font-size:14px }
+    button:disabled { cursor:default; opacity:.5 }
+    #decision-result { font-size:14px; margin:10px 0 }
+    .rubric { margin-top:20px; overflow:hidden }
+    .rubric summary { list-style:none; padding:16px 22px }
+    .rubric summary::-webkit-details-marker { display:none }
+    .rubric-head { justify-content:flex-start }
+    .rubric-title { font-size:18px; font-weight:700 }
+    .toggle { margin-left:auto; font-size:13px; font-weight:650; color:var(--blue) }
+    .rubric:not([open]) .when-open,.rubric[open] .when-closed { display:none }
+    .rubric-body { padding:0 22px 18px }
+    table { border-collapse:collapse; width:100%; font-size:14px; text-align:left }
+    td,th { border-top:1px solid var(--line); padding:9px 12px }
+    th { background:#f7f9fc; font-size:13px; color:var(--muted) }
+    td:first-child { font-weight:600; white-space:nowrap }
+    td:nth-child(2) { font-variant-numeric:tabular-nums; color:var(--blue); font-weight:700 }
+    [hidden] { display:none !important }
+    .sr { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
+  </style>
+</head>
+<body>
+  <header><div class="top"><div class="brand"><span class="mark" aria-hidden="true"></span>简历分析 Agent <small>岗位解析</small></div><span class="top-note">桌面预览 · 虚构岗位</span></div></header>
+  <main>
+    <div class="title-row">
+      <div><h1>AI 应用开发工程师</h1><p>企业知识库问答方向</p></div>
+      <a id="jump" class="jump" href="#decision">1 处歧义待确认 ↓</a>
+    </div>
+    <div class="columns">
+      <div>
+        <section class="panel" aria-labelledby="summary-title">
+          <div class="card-head"><h2 id="summary-title">岗位理解</h2><span>对照原文核对</span></div>
+          <div class="group" style="--tone:#5369cb"><h3>主要职责</h3>
+            <div class="item"><span>将知识库问答服务从试点交付到生产环境</span><button class="source-link" data-lines="1">原文 01</button></div>
+            <div class="item"><span>排查错误回答，验证检索调整的效果</span><button class="source-link" data-lines="2">原文 02</button></div>
+          </div>
+          <div class="group" style="--tone:#25816d"><h3>必备条件</h3>
+            <div class="item"><span id="language-summary">开发语言要求有歧义，待确认</span><button class="source-link language-link" data-lines="3 4">原文 03、04</button></div>
+            <div class="item"><span>有独立交付 API 服务的经历</span><button class="source-link" data-lines="5">原文 05</button></div>
+          </div>
+          <div class="group" style="--tone:#a7793a"><h3>加分项</h3>
+            <div class="item"><span>有构建检索评估集的经验</span><button class="source-link" data-lines="6">原文 06</button></div>
+          </div>
+        </section>
+        <section class="panel conflict" id="decision" aria-labelledby="conflict-title">
+          <div class="section-head"><h2 id="conflict-title">开发语言要掌握几门？</h2><span id="status" class="status">待确认</span></div>
+          <div class="citations">
+            <blockquote>“熟练掌握 Python 或 TypeScript 中的任意一门。”<button class="source-link" data-lines="3">原文 03</button></blockquote>
+            <blockquote>“入职需同时熟练掌握 Python 和 TypeScript。”<button class="source-link" data-lines="4">原文 04</button></blockquote>
+          </div>
+          <form id="decision-form">
+            <fieldset><legend>本岗位采用哪条要求？</legend><div class="choices">
+              <label><input type="radio" name="language" value="either">任意一门即可</label>
+              <label><input type="radio" name="language" value="both">两门都要掌握</label>
+            </div></fieldset>
+            <button id="confirm" class="primary" type="submit" disabled>确认要求</button>
+            <button id="cancel" class="text-btn" type="button" hidden>取消修改</button>
+          </form>
+          <div id="confirmed" hidden><p id="decision-result"></p><button id="edit" class="text-btn" type="button">修改选择</button></div>
+        </section>
+      </div>
+      <aside class="panel source" aria-labelledby="source-title">
+        <div class="card-head"><h2 id="source-title">岗位原文</h2><span>招聘说明 · 6 条原句</span></div>
+        <div class="document">
+          <h3 class="source-group">工作内容</h3>
+          <p class="line" id="s1"><span class="number">01</span><span>负责企业知识库问答服务从试点到生产环境的上线交付。</span></p>
+          <p class="line" id="s2"><span class="number">02</span><span>排查线上错误回答，并验证检索策略调整前后的效果。</span></p>
+          <h3 class="source-group">任职要求</h3>
+          <p class="line" id="s3"><span class="number">03</span><span>熟练掌握 Python 或 TypeScript 中的任意一门。</span></p>
+          <p class="line" id="s4"><span class="number">04</span><span>入职需同时熟练掌握 Python 和 TypeScript。</span></p>
+          <p class="line" id="s5"><span class="number">05</span><span>有独立交付 API 服务的经历，能说明本人负责的部分。</span></p>
+          <h3 class="source-group">优先条件</h3>
+          <p class="line" id="s6"><span class="number">06</span><span>有构建检索评估集的经验者优先。</span></p>
+        </div>
+      </aside>
+    </div>
+    <details class="panel rubric">
+      <summary><span class="rubric-head"><span class="rubric-title">建议评分表</span><span class="rubric-meta">4 个维度 · 总分 100</span><span class="toggle"><span class="when-closed">展开 ↓</span><span class="when-open">收起 ↑</span></span></span></summary>
+      <div class="rubric-body"><table aria-label="建议评分表"><thead><tr><th>评分维度</th><th>分值</th><th>简历中要核对的证据</th></tr></thead>
+        <tbody>
+          <tr><td>服务上线与交付</td><td>40</td><td>本人负责的 API、上线步骤和验收结果。</td></tr>
+          <tr><td>问题定位与验证</td><td>30</td><td>错误回答的具体案例、检索调整和前后效果。</td></tr>
+          <tr><td>开发实践</td><td>20</td><td id="language-evidence">语言要求待确认，此项暂缓判断。</td></tr>
+          <tr><td>检索评估经验</td><td>10</td><td>评估集的样本来源和使用方法，作为加分证据。</td></tr>
+        </tbody></table></div>
+    </details>
+    <span class="sr" role="status" id="announcement"></span>
+  </main>
+  <script>
+    const get = id => document.getElementById(id)
+    const form = get('decision-form')
+    const rules = {
+      either: { summary:'熟练掌握 Python 或 TypeScript，任意一门即可', evidence:'核对用 Python 或 TypeScript 独立开发的实例，任一语言的证据均可。' },
+      both: { summary:'同时熟练掌握 Python 和 TypeScript', evidence:'分别核对 Python 与 TypeScript 的开发实例，记录两门语言各自的证据。' }
+    }
+    let confirmed = ''
+    function highlight(button, announce = true) {
+      const ids = button.dataset.lines.split(' ')
+      document.querySelectorAll('.line').forEach(line => line.classList.toggle('marked', ids.includes(line.id.slice(1))))
+      document.querySelectorAll('.source-link').forEach(link => link.classList.toggle('selected', link === button))
+      if (announce) {
+        get('s' + ids[0]).scrollIntoView({block:'nearest'})
+        get('announcement').textContent = ids.map(id => get('s' + id).innerText).join('。')
+      }
+    }
+    document.querySelectorAll('.source-link').forEach(link => link.addEventListener('click', () => highlight(link)))
+    highlight(document.querySelector('.language-link'), false)
+    form.addEventListener('change', () => { get('confirm').disabled = !form.elements.language.value })
+    function showConfirmed() {
+      form.hidden = true
+      get('confirmed').hidden = false
+      get('edit').focus({preventScroll:true})
+    }
+    form.addEventListener('submit', event => {
+      event.preventDefault()
+      const choice = form.elements.language.value
+      if (!rules[choice]) return
+      confirmed = choice
+      const rule = rules[choice]
+      get('language-summary').textContent = rule.summary
+      get('language-evidence').textContent = rule.evidence
+      get('decision-result').textContent = '已采用：' + rule.summary + '。'
+      get('announcement').textContent = '已确认。必备条件和评分依据已更新。'
+      get('status').textContent = '已确认'
+      get('jump').textContent = '查看已确认要求 ↓'
+      get('jump').classList.add('done')
+      get('decision').classList.add('resolved')
+      showConfirmed()
+    })
+    get('edit').addEventListener('click', () => {
+      get('confirmed').hidden = true
+      get('cancel').hidden = false
+      form.hidden = false
+      const input = form.querySelector('input[value="' + confirmed + '"]')
+      input.checked = true
+      input.focus()
+    })
+    get('cancel').addEventListener('click', showConfirmed)
+  </script>
+</body>
+</html>

@@ -9,6 +9,9 @@ system_template: |
   - Do NOT hallucinate, infer, or assume requirements not written in the JD
   - Use [] for missing skills, responsibilities, or keywords, and an empty object for missing weighting signals.
   - Use null for optional scalar fields and education requirements that are not mentioned.
+  - Preserve logical groups. "Python or TypeScript" is ONE required item. Include explicit experience, education and mandatory non-skill conditions in required_skills with their qualifiers; keep alternatives together.
+  - For every responsibility, required item and preferred item add a citation: item must exactly equal the extracted list entry, quote must be an exact contiguous passage copied from the original JD, preserving spelling and punctuation.
+  - Detect mutually inconsistent statements about the same condition (e.g. either vs both, conflicting minimum years, mandatory vs preferred). Keep the original statements and return a neutral question and all competing verbatim quotes. Choose the smallest independently meaningful clauses that uniquely occur in the JD; do not include unrelated requirements or section headings. No selection is made by the model. Do not flag compatible requirements. Use [] when there is no conflict.
   - Normalize skill names consistently (e.g., "JS" -> "JavaScript", "ML" -> "Machine Learning")
   - Return ONLY valid JSON -- no markdown, no explanation, no extra text
   - Be deterministic: same input must always produce the same output
@@ -21,6 +24,8 @@ human_template: |
 
   Return a JSON object with EXACTLY this structure and follow the missing-field rules above:
   {{
+    "citations": [{{"item": "<exact extracted list entry>", "quote": "<verbatim JD passage>"}}],
+    "conflicts": [{{"question": "<which interpretation should apply?>", "quotes": ["<verbatim first condition>", "<verbatim alternative condition>"]}}],
     "role_title": "<exact job title as written>",
     "seniority_level": "<Junior|Mid-level|Senior|Lead|Principal|null>",
     "required_skills": ["<skill1>", "<skill2>"],

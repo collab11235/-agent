@@ -58,7 +58,7 @@ function StatusBadge({ stage, verdict, outcome }: { stage: string; verdict?: Mat
   )
   if (stage === 'skipped') return (
     <span className="flex items-center gap-1 text-xs text-amber-600 font-medium">
-      <AlertTriangle className="w-3.5 h-3.5" /> 重复简历
+      <AlertTriangle className="w-3.5 h-3.5" /> 已跳过
     </span>
   )
   if (stage === 'error') return (
@@ -295,7 +295,7 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, historySa
                               <CandidateBrief analysis={c.analysis} outcome={c.outcome} previewUrl={c.previewAvailable ? getResumePreviewUrl(sessionId, c.candidateId) : undefined} />
                               <div className="mt-4 flex flex-wrap gap-2">
                                 {historySaved && <button type="button" className="work-button work-primary"
-                                  onClick={() => setReviewingId(c.candidateId)}>信息补充</button>}
+                                  onClick={() => setReviewingId(c.candidateId)}>复核与补充</button>}
                                 <a className="work-button"
                                   href={getAnalysisReportUrl(sessionId, c.candidateId, 'html')}
                                   target="_blank" rel="noreferrer">打开 HTML 报告</a>

@@ -1,4 +1,5 @@
 import io
+import hashlib
 import json
 import os
 import time
@@ -21,6 +22,36 @@ from server.routes.history import router
 from server.routes.settings import router as settings_router
 from server.storage import configuration
 from server.storage import history
+
+
+@pytest.mark.skipif(not os.environ.get("HOPEWISE_TEST_DATABASE_URL"), reason="requires isolated PostgreSQL")
+def test_restore_legacy_docx_requires_original_bytes_and_supports_retry(monkeypatch):
+    from models.schemas import CandidateResult, SessionInfo
+
+    monkeypatch.setattr(get_settings(), "DATABASE_URL", os.environ["HOPEWISE_TEST_DATABASE_URL"])
+    batch_id, candidate_id = uuid4(), uuid4()
+    original = io.BytesIO()
+    document = Document()
+    document.add_paragraph("Synthetic original")
+    document.save(original)
+    content = original.getvalue()
+    candidate = CandidateResult(candidate_id=str(candidate_id), file_name="original.docx", stage="error",
+                                resume_fingerprint=hashlib.sha256(content).hexdigest())
+    app = FastAPI()
+    app.include_router(router)
+    path = f"/api/history/{batch_id}/candidates/{candidate_id}/original"
+    history.save_batch(SessionInfo(session_id=str(batch_id), jd_hash="test", total_files=1), [candidate], {}, 0)
+    try:
+        with TestClient(app) as client:
+            assert client.put(path, files={"file": ("wrong.docx", b"other")}).status_code == 422
+            assert client.get(path + ".docx").status_code == 404
+            for _ in range(2):
+                assert client.put(path, files={"file": ("original.docx", content)}).json() == {"format": "docx"}
+            assert "Synthetic original" in client.get(path + ".docx").text
+            assert client.get(path + ".docx?download=true").content == content
+            assert history.get_batch(batch_id)["candidates"][0]["has_original_docx"] is True
+    finally:
+        history.delete_batch(batch_id)
 
 
 @pytest.mark.parametrize(("score", "verdict", "lines", "status"), [

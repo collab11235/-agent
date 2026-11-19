@@ -92,14 +92,14 @@ def test_feedback_review_and_export_only_confirmed_errors(monkeypatch):
         export = f"/api/history/{batch_id}/analysis-feedback/dataset"
         assert client.get(export).json()["samples"] == []
         url = f"/api/history/{batch_id}/candidates/{candidate_id}/analysis-feedback/{feedback_id}"
-        assert client.put(url, json={"status": "accepted"}).status_code == 200
+        assert client.put(url, json={"status": "accepted", "reason": "Checked original evidence"}).status_code == 200
         response = client.get(export)
         assert response.headers["cache-control"] == "no-store"
         assert len(response.json()["samples"]) == 1
         assert response.json()["samples"][0]["request_id"] == str(feedback_id)
         assert client.put(url, json={"status": "invalid"}).status_code == 422
-        assert client.put(url.replace(str(candidate_id), str(uuid4())), json={"status": "accepted"}).status_code == 404
-        assert client.put(url, json={"status": "dismissed"}).status_code == 200
+        assert client.put(url.replace(str(candidate_id), str(uuid4())), json={"status": "accepted", "reason": "Checked original evidence"}).status_code == 404
+        assert client.put(url, json={"status": "dismissed", "reason": "Duplicate evidence"}).status_code == 200
         assert client.get(export).json()["samples"] == []
 
 
@@ -123,3 +123,17 @@ def test_feedback_database_roundtrip_and_candidate_deletion(monkeypatch):
         assert history.get_batch(batch_id) is None
     finally:
         history.delete_batch(batch_id)
+
+
+def test_feedback_expected_labels_validate_types_and_legacy_defaults():
+    from models.analysis_feedback import AnalysisFeedback
+    from pydantic import ValidationError
+    payload = dict(request_id=uuid4(), kind="overstated", section="required_checks", index=0, note="Correction")
+    assert AnalysisFeedback(**payload).expected_status is None
+    assert AnalysisFeedback(**payload, expected_status="partial").expected_status == "partial"
+    with pytest.raises(ValidationError):
+        AnalysisFeedback(**payload, expected_score=20)
+    with pytest.raises(ValidationError):
+        AnalysisFeedback(**{**payload, "kind": "new_information"}, expected_status="partial")
+    with pytest.raises(ValidationError):
+        AnalysisFeedback(**{**payload, "section": "dimensions"}, expected_score=2.5)

@@ -1,4 +1,5 @@
 """Completed analysis batches, independent of temporary upload sessions."""
+import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
@@ -91,6 +92,31 @@ def save_batch(session: SessionInfo, candidates: list[CandidateResult], configur
                 entry["has_original_docx"] = is_docx
                 entry["has_retry_original"] = True
             conn.execute("UPDATE hopewise_analysis_history SET details=%s WHERE id=%s", (Jsonb(payload), batch_id))
+
+
+def restore_original(key: UUID, candidate_id: UUID, content: bytes):
+    """Attach only byte-identical originals to an existing analysis."""
+    with connection() as conn:
+        _initialize(conn)
+        row = conn.execute("SELECT details FROM hopewise_analysis_history WHERE id=%s FOR UPDATE", (key,)).fetchone()
+        candidate = next((r for r in row[0]["candidates"] if r["candidate_id"] == str(candidate_id)), None) if row else None
+        if candidate is None:
+            raise KeyError("候选人记录不存在。")
+        if not candidate.get("resume_fingerprint"):
+            raise ValueError("这条旧记录没有文件指纹，无法核验补传原件。")
+        if hashlib.sha256(content).hexdigest() != candidate["resume_fingerprint"]:
+            raise ValueError("文件与初次分析的原件不一致，请选择当时上传的文件。")
+        name = candidate["file_name"]
+        pdf = name.lower().endswith(".pdf") and content.startswith(b"%PDF-")
+        docx = name.lower().endswith(".docx") and content.startswith(b"PK\x03\x04")
+        if not (pdf or docx):
+            raise ValueError("原件格式无效。")
+        _initialize_originals(conn)
+        conn.execute("INSERT INTO hopewise_original_resumes VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                     (key, candidate_id, name, content))
+        candidate.update(has_original_pdf=pdf, has_original_docx=docx, has_retry_original=True)
+        conn.execute("UPDATE hopewise_analysis_history SET details=%s WHERE id=%s", (Jsonb(row[0]), key))
+        return {"format": "pdf" if pdf else "docx"}
 
 
 def get_original_pdf(batch_id: UUID, candidate_id: UUID) -> tuple[str, bytes] | None:
@@ -230,7 +256,7 @@ def delete_candidate(key: UUID, candidate_id: UUID) -> bool:
         return True
 
 
-def delete_job_history(job_key: str) -> int:
+def delete_job_history(job_key: str, keep_profile: bool = False) -> int:
     with connection() as conn:
         _initialize(conn)
         if conn.execute("SELECT to_regclass('hopewise_analysis_queue')").fetchone()[0]:
@@ -247,8 +273,9 @@ def delete_job_history(job_key: str) -> int:
             conn.execute("DELETE FROM hopewise_analysis_history WHERE id=ANY(%s)", (ids,))
         conn.execute("DELETE FROM hopewise_configuration WHERE category=%s AND item_key=%s",
                      ("history_job_board", job_key))
-        conn.execute("DELETE FROM hopewise_configuration WHERE category=%s AND item_key=%s",
-                     ("jobs", job_key))
+        if not keep_profile:
+            conn.execute("DELETE FROM hopewise_configuration WHERE category=%s AND item_key=%s",
+                         ("jobs", job_key))
         return len(ids)
 
 
@@ -285,7 +312,7 @@ def save_analysis_feedback(key: UUID, candidate_id: UUID, values: dict) -> dict 
         records = feedback.get(candidate_key, [])
         existing = next((item for item in records if item["request_id"] == values["request_id"]), None)
         if existing:
-            if any(existing[field] != value for field, value in values.items()):
+            if any(existing.get(field) != value for field, value in values.items()):
                 raise CandidateReviewConflict
             return existing
         items = (candidate.get("analysis") or {}).get(values["section"]) or []
@@ -302,7 +329,7 @@ def save_analysis_feedback(key: UUID, candidate_id: UUID, values: dict) -> dict 
         return saved
 
 
-def review_analysis_feedback(key: UUID, candidate_id: UUID, request_id: UUID, status: str) -> dict | None:
+def review_analysis_feedback(key: UUID, candidate_id: UUID, request_id: UUID, status: str, reason: str = '') -> dict | None:
     with connection() as conn:
         _initialize(conn)
         row = conn.execute("SELECT details FROM hopewise_analysis_history WHERE id=%s FOR UPDATE", (key,)).fetchone()
@@ -313,7 +340,7 @@ def review_analysis_feedback(key: UUID, candidate_id: UUID, request_id: UUID, st
                        if item["request_id"] == str(request_id)), None)
         if record is None:
             return None
-        record.update(status=status, reviewed_at=datetime.now(timezone.utc).isoformat())
+        record.update(status=status, reviewed_at=datetime.now(timezone.utc).isoformat(), review_reason=reason)
         conn.execute("UPDATE hopewise_analysis_history SET details=details || %s WHERE id=%s",
                      (Jsonb({"analysis_feedback": feedback}), key))
         return record

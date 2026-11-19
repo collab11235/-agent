@@ -7,8 +7,7 @@
       "args": ["-m", "workbuddy.mcp_server"],
       "cwd": "D:/path/to/resume-analysis-agent",
       "env": {
-        "HOPEWISE_LOCAL_URL": "http://127.0.0.1:8090",
-        "HOPEWISE_RESUME_INBOX": "D:/path/to/resume-inbox"
+        "HOPEWISE_LOCAL_URL": "http://127.0.0.1:8090"
       }
     }
   }

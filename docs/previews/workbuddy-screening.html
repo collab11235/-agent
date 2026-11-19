@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WorkBuddy · 批量简历初筛</title>
+<style>
+:root{color-scheme:light;--ink:#192b43;--muted:#556a80;--line:#dce3ed;--blue:#384db7;--pale:#eef1ff;--green:#14654f;--amber:#8a591c}
+*{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:var(--ink);font:15px/1.6 Inter,"Microsoft YaHei",system-ui,sans-serif}button,input{font:inherit}button{cursor:pointer;border:1px solid #cad6e5;border-radius:8px;padding:6px 12px;background:white;color:var(--ink);font-size:13px;font-weight:600}button:hover:enabled{border-color:#869acf;background:#f5f7ff}button:disabled{opacity:.53;cursor:default}button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #8b9eea;outline-offset:2px}button.primary{background:var(--blue);border-color:var(--blue);color:white}button.primary:hover:enabled{background:#2b409e}button.link{border:0;color:var(--blue);background:transparent;padding:4px 6px}h1,h2,h3,p,blockquote{margin:0}h1{font-size:32px;letter-spacing:-.04em;line-height:1.32}h2{font-size:19px}h3{font-size:15px}small,.muted{font-size:13px;color:var(--muted)}
+header{background:#15243b;color:white}.bar,main{width:min(1320px,96%);padding-inline:20px;margin:auto}.bar{height:60px;display:flex;align-items:center;justify-content:space-between}.brand{display:flex;align-items:center;gap:12px;font-weight:700;font-size:18px}.logo,.avatar{display:inline-grid;place-items:center;background:#5664ce;color:white;font:700 15px/1 system-ui;border-radius:8px;width:30px;height:30px}.bar small{color:#d7dfef}main{padding-block:28px 44px}.heading,.between,.actions,.row{display:flex;align-items:center;gap:10px}.heading,.between{justify-content:space-between}.heading{margin-bottom:20px}.heading p{color:var(--muted);margin-top:4px}.layout{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(320px,1fr);gap:18px;align-items:start}.panel{background:white;border:1px solid var(--line);border-radius:15px;box-shadow:0 3px 10px #15243b06;overflow:hidden}.panel+.panel{margin-top:14px}.panel-head{padding:14px 20px;border-bottom:1px solid var(--line)}.avatar{background:#e7ecff;color:var(--blue)}.chat{padding:18px 20px;max-height:57vh;min-height:290px;overflow:auto;scrollbar-gutter:stable}.msg{margin-bottom:16px}.msg:last-child{margin-bottom:0}.speaker{font-size:12px;font-weight:700;color:var(--muted);margin-bottom:4px}.user{text-align:right}.bubble{display:inline-block;text-align:left;padding:9px 13px;border-radius:10px;background:#f1f4f8;white-space:pre-line;font-size:14px}.user .bubble{background:#eaf0ff}.bubble button{margin-top:5px}.foot{padding:12px 20px 16px;border-top:1px solid var(--line)}.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}.chips button{font-weight:500;color:var(--blue);padding:4px 8px}.compose{display:flex;gap:8px}.compose input{padding:8px 10px;flex:1;min-width:0;border:1px solid #c5d2e3;border-radius:8px}.settings,.results{padding:16px 20px}.settings strong{font-size:15px}.settings p{margin:5px 0}.option{display:flex;align-items:baseline;gap:8px;font-size:14px;margin-top:9px}.option input,.file input{accent-color:var(--blue)}.files{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:10px 0}.file{display:flex;align-items:center;gap:5px;border:1px solid var(--line);padding:4px 7px;border-radius:7px;font-size:13px;cursor:pointer}.start{padding:12px 20px;background:#fafbfe;border-top:1px solid var(--line)}details>summary{cursor:pointer;font-size:14px;font-weight:650}.results{padding-top:12px}.result{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 8px;padding:9px 0;border-bottom:1px solid #ebeff5}.result:last-child{border-bottom:0}.result strong{font-size:14px}.result small{display:block}.tag{padding:2px 7px;border-radius:6px;background:#edf1f6;color:#4c6076;font-size:12px;white-space:nowrap}.good{color:var(--green);background:#e4f4ec}.warn{color:var(--amber);background:#fff1d6}.bad{color:#96364b;background:#ffebef}.meter{height:6px;border-radius:4px;background:#e6ebf4;overflow:hidden;margin:7px 0}.meter i{display:block;height:100%;background:#5469d2;transition:width .3s}.progress{font-size:13px}.actions{flex-wrap:wrap}.entry{display:block;margin-top:4px}.result .link{font-size:12px}dialog{width:min(540px,90vw);max-height:80vh;border:1px solid var(--line);border-radius:15px;color:var(--ink);padding:0;box-shadow:0 20px 80px #142a4833}dialog::backdrop{background:#15243b55}.dialog-body{padding:16px 20px}.dialog-body h3{margin-top:12px}.dialog-body blockquote{background:#f3f5fb;border-left:3px solid #98a8dc;padding:8px 12px;margin:6px 0}.dialog-body .actions{margin-top:14px}[hidden]{display:none!important}@media(max-width:850px){.layout{grid-template-columns:1fr}.bar,main{padding-inline:8px}.chat{max-height:430px}}
+h1{font-size:32px}main{max-width:1320px}.heading{align-items:flex-end}.layout{grid-template-columns:minmax(0,1.55fr) minmax(310px,.9fr)}.chat{min-height:160px;max-height:40vh}.start{background:#fff}.files{grid-template-columns:repeat(3,minmax(0,1fr))}.file{padding:7px;gap:5px}.settings p{line-height:1.55}.rule{padding:9px 0;border-bottom:1px solid var(--line);display:grid;grid-template-columns:1fr auto;gap:3px 8px}.rule small{grid-column:1/-1}.decision{color:var(--blue);font-size:12px;font-weight:600}.side-result{margin-top:14px}.tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.tools button{min-height:36px}.history{font:inherit;font-size:13px;max-width:260px;padding:6px;border:1px solid var(--line);border-radius:7px}.result{grid-template-columns:1fr auto;align-items:start}.result p{font-size:13px;color:var(--muted)}.result:last-child{border:0}.score{font-size:14px;font-weight:700;color:var(--green)}.card-group{font-size:13px;color:var(--muted);margin:14px 0 4px}.rule-edit{padding:10px 0;border-bottom:1px solid var(--line)}.rule-edit input,.rule-edit select{padding:6px;border:1px solid var(--line);border-radius:6px;font:inherit;font-size:14px}.rule-edit input{width:100%}.rule-edit select{margin:6px 0}.notice{font-size:13px;color:var(--muted);padding-top:6px}.panel-head small{font-size:12px}.bottom-input{display:flex;gap:8px}.start details{margin-bottom:8px}.entry-state{background:#f5f7fc;border-radius:10px;padding:12px}.panel h2{line-height:1.45}@media(max-width:900px){.layout{grid-template-columns:1fr}.files{grid-template-columns:repeat(2,1fr)}}
+</style></head><body>
+<header><div class="bar"><span class="brand"><span class="logo" aria-hidden="true">W</span>简历分析 Agent</span><small>桌面交互预览 · 虚构附件与模拟分析</small></div></header>
+<main><div class="heading"><div><h1>简历筛选助手</h1><p>知识库应用开发工程师</p></div><div class="tools"><select id="history" class="history" aria-label="找回历史批次"></select><button id="new">新一批</button></div></div>
+<div class="layout"><div><section class="panel"><div class="panel-head between"><div class="row"><span class="avatar" aria-hidden="true">W</span><h2>WorkBuddy 对话</h2></div><small id="date"></small></div>
+<div class="chat" id="chat" role="log" aria-label="对话记录"></div>
+<div class="start" id="setup"><details open><summary>选择本批示例附件</summary><div class="files" id="files"></div></details><div class="between"><small id="picked"></small><button id="chooseFiles" type="button" class="link">本机多选示例文件</button></div><input hidden id="localFiles" type="file" accept=".pdf,.docx" multiple><p class="notice" id="dropHint">也可拖入与上方示例同名的文件，仅匹配文件名。</p></div>
+<div class="foot"><div class="tools chips"><button id="start" class="primary">分析这批</button><button id="progress">查看进度</button><button id="result">查看结果</button></div>
+<form class="compose" id="form"><input id="input" aria-label="对话指令" placeholder="例如：这批去掉现场交付这条"><button>发送</button></form></div></section>
+<section id="resultpanel" class="panel side-result" hidden><div class="panel-head between"><h2 id="board-title">本批结果</h2><small id="summary"></small></div><div class="results" id="board"></div></section></div>
+<aside><section class="panel"><div class="panel-head between"><h2>本批初筛规则</h2><button id="edit" class="link">调整规则</button></div><div class="settings"><div id="rules"></div><p class="notice" id="scope"></p></div></section>
+<section class="panel"><div class="panel-head"><h2>处理进度</h2></div><div class="results"><strong id="phase"></strong><div class="meter"><i id="bar"></i></div><p class="muted" id="counts"></p></div></section></aside></div></main>
+<dialog id="dialog"><div class="panel-head between"><h2 id="dialog-title"></h2><button id="close">关闭</button></div><div id="dialog-body" class="dialog-body"></div></dialog><script>
+const samples = [
+  {name:'林遥',ext:'pdf',kind:'match',score:92,quote:'我使用 Python 独立交付了知识库 API，并在客户现场完成上线验收。',reason:'有知识库 API 独立交付及现场验收证据。'},
+  {name:'周宁',ext:'docx',kind:'match',score:86,quote:'用 TypeScript 构建检索评估服务，驻场定位召回错误并完成修复。',reason:'检索评估和现场排障经历与岗位相符。'},
+  {name:'沈禾',ext:'pdf',kind:'conflict',score:51,quote:'仅接受全程远程工作，无法到客户现场交付。',reason:'岗位要求能到客户现场交付，简历明确表示无法到场。'},
+  {name:'许川',ext:'docx',kind:'unknown',score:73,quote:'参与 Python 服务开发，负责接口联调。',reason:'有开发经历，是否能现场交付待核实。'},
+  {name:'陆昕',ext:'pdf',kind:'different',score:48,quote:'近三年负责品牌视觉、海报设计和印刷交付。',reason:'已披露经历集中在视觉设计，未找到相关开发交付案例。'},
+  {name:'程原',ext:'pdf',kind:'broken',score:76,quote:'用 Python 维护知识检索接口，参与一次现场发布。',reason:'有相关接口维护和现场发布经历，独立交付深度待核实。'}
+]
+const $ = id => document.getElementById(id)
+const copy = obj => JSON.parse(JSON.stringify(obj))
+const original = { language:{text:'Python 或 TypeScript 熟练一门',mode:'必备'}, site:{text:'能到客户现场交付',mode:'必备'}, strict:false }
+const source = {language:'熟练掌握 Python 或 TypeScript 中的任意一门。', site:'能到客户现场完成上线交付与验收。'}
+const storageKey = 'resume-workbuddy-final-design-v1'
+const job = '知识库应用开发工程师'
+let saved
+try { saved = JSON.parse(localStorage.getItem(storageKey)) } catch {}
+const db = saved?.version === 1 ? saved : {version:1,defaults:copy(original),batches:[],last:null}
+function persist(){try {localStorage.setItem(storageKey,JSON.stringify(db))}catch{$('date').textContent='当前浏览器无法保存历史'}}
+let batch = db.batches.find(b=>b.id===db.last)
+let draft = copy(db.defaults), view = 'result', lastStatus = '', cacheWarning = false
+const filename = id=>samples[id].name+'.'+samples[id].ext
+function node(tag,txt,cls=''){const el=document.createElement(tag);el.textContent=txt;el.className=cls;return el}
+function button(label,fn,cls='link'){const el=node('button',label,cls);el.type='button';el.onclick=fn;return el}
+function say(who,txt){
+  const el=node('div','','msg '+(who==='你'?'user':''));el.append(node('p',who,'speaker'),node('div',txt,'bubble'));$('chat').append(el);$('chat').scrollTop=$('chat').scrollHeight
+}
+function modal(title){$('dialog-title').textContent=title;$('dialog-body').replaceChildren();if(!$('dialog').open)$('dialog').showModal();return $('dialog-body')}
+function applied(){return batch?batch.rules:draft}
+function changed(policy){return JSON.stringify(policy)!==JSON.stringify(db.defaults)}
+function drawRules(){
+  const box=$('rules');box.replaceChildren()
+  for(const key of ['language','site']){
+    const r=applied()[key], el=node('div','','rule')
+    el.append(node('strong',r.text),node('span',r.mode,'decision'),node('small','岗位原文：'+source[key]));box.append(el)
+  }
+  box.append(node('p','经历方向明显不相关：'+(applied().strict?'也跳过':'继续分析'),'muted'))
+  $('scope').textContent=batch?'此批按提交时的规则处理。优秀分档：高于 80 分。':changed(draft)?'仅本批生效。岗位默认值仍可恢复。':'沿用岗位默认。信息不足继续分析。'
+  $('edit').textContent=batch?'查看快照':'调整规则'
+}
+function ruleEditor(){
+  const box=modal(batch?'提交时的规则':'调整本批规则')
+  if(batch){for(const k of ['language','site'])box.append(node('p',batch.rules[k].mode+' · '+batch.rules[k].text),node('small','原文：'+source[k]));box.append(node('p','跳过明显不相关经历：'+(batch.rules.strict?'开启':'关闭')));return}
+  let working=copy(draft)
+  function show(){
+    box.replaceChildren()
+    const tools=node('div','','tools')
+    tools.append(button('生成默认初筛条件',()=>{working=copy(original);show();box.prepend(node('p','已根据虚构岗位原句生成模拟建议，请核对后应用。','notice'))}),button('恢复岗位默认',()=>{working=copy(db.defaults);show()}));box.append(tools)
+    for(const key of ['language','site']){
+      const el=node('div','','rule-edit'), input=node('input',''),select=node('select','')
+      input.value=working[key].text;input.maxLength=160;input.setAttribute('aria-label',key==='site'?'现场条件':'开发语言条件');input.oninput=()=>working[key].text=input.value.trim()
+      for(const mode of ['必备','加分','停用'])select.append(new Option(mode,mode))
+      select.value=working[key].mode;select.setAttribute('aria-label',key==='site'?'现场条件用途':'开发语言条件用途');select.onchange=()=>working[key].mode=select.value
+      el.append(input,select,node('p','岗位原文：'+source[key],'muted'));box.append(el)
+    }
+    const label=node('label','','option'),check=node('input','');check.type='checkbox';check.checked=working.strict;check.onchange=()=>working.strict=check.checked
+    label.append(check,'同时跳过已披露经历方向明显不相关的简历');box.append(label)
+    box.append(node('p','预览按两个示例条件演示。自定义措辞保存在快照中，语义需在正式模型中验证。','notice'))
+    const actions=node('div','','actions')
+    function apply(defaults){
+      if(!working.site.text||!working.language.text){box.append(node('p','请填写条件，或恢复岗位默认。'));return}
+      if(defaults&&!window.confirm('将当前条件保存为此虚构岗位以后使用的默认规则？'))return
+      draft=copy(working);if(defaults){db.defaults=copy(working);persist()}
+      $('dialog').close();say('助手',defaults?'已保存为岗位默认，历史批次仍使用原快照。':'已应用到本批。');drawRules();pick()
+    }
+    actions.append(button('仅用于本批',()=>apply(false),'primary'),button('保存为岗位默认',()=>apply(true)));box.append(actions)
+  }
+  show()
+}
+function files(){
+  $('files').replaceChildren()
+  samples.forEach((s,id)=>{const l=node('label','','file'),check=node('input','');check.type='checkbox';check.value=id;check.checked=s.kind!=='different';check.onchange=pick;l.append(check,filename(id));$('files').append(l)})
+}
+function selected(){return [...$('files').querySelectorAll(':checked')].map(x=>Number(x.value))}
+function applyFiles(list){
+  if(batch)return
+  const names=[...list].map(file=>file.name.toLowerCase())
+  const matched=samples.map((_,id)=>id).filter(id=>names.includes(filename(id).toLowerCase()))
+  for(const box of $('files').querySelectorAll('input'))box.checked=matched.includes(Number(box.value))
+  $('dropHint').textContent='已匹配 '+matched.length+' 个示例。此预览只读取文件名，其他文件不会进入分析。'
+  pick()
+}
+$('chooseFiles').onclick=()=>$('localFiles').click()
+$('localFiles').onchange=e=>{applyFiles(e.target.files);e.target.value=''}
+$('setup').ondragover=e=>e.preventDefault()
+$('setup').ondrop=e=>{e.preventDefault();applyFiles(e.dataTransfer.files)}
+function reusable(id,rules){
+  for(const b of [...db.batches].reverse()){
+    if(JSON.stringify(b.rules)!==JSON.stringify(rules))continue
+    const row=b.rows.find(r=>r.id===id&&r.state==='done'&&!r.override&&!r.repaired)
+    if(row)return b.id
+  }
+}
+function pick(){
+  const ids=selected(),reused=ids.filter(id=>reusable(id,draft)).length
+  const diff=ids.filter(id=>!reusable(id,draft)&&db.batches.some(b=>b.rows.some(r=>r.id===id&&r.state==='done')&&JSON.stringify(b.rules)!==JSON.stringify(draft))).length
+  $('picked').textContent='已选 '+ids.length+' 份'+(reused?' · '+reused+' 份相同附件和规则可复用已有报告':'')+(diff?' · '+diff+' 份规则已变化，将重新初筛':'')
+  $('start').disabled=!!batch||!ids.length
+}
+function popupHistory(){
+  const h=$('history');h.replaceChildren(new Option('找回历史批次',''))
+  for(const b of [...db.batches].reverse())h.append(new Option(b.label+' · '+b.rows.length+' 份',b.id))
+  h.value=batch?.id||''
+}
+function reset(){
+  batch=null;db.last=null;persist();draft=copy(db.defaults);$('chat').replaceChildren();$('setup').hidden=false;$('resultpanel').hidden=true;lastStatus='';files()
+  say('助手','已选「'+job+'」。可以直接分析示例附件，也可以先看规则。');popupHistory();drawRules();pick();paint()
+}
+function start(){
+  if(batch){say('助手','这批已经提交。'+stats(batch));return}
+  const ids=selected();if(!ids.length){say('助手','请先选择本批示例附件。');return}
+  const now=Date.now(), at=new Date(now)
+  batch={id:String(now),label:at.toLocaleDateString('zh-CN',{month:'numeric',day:'numeric'})+' '+at.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})+' · 第 '+(db.batches.length+1)+' 批',rules:copy(draft),rows:[],calls:0}
+  ids.forEach((id,i)=>{const prior=reusable(id,draft);batch.rows.push({id,state:prior?'done':'waiting',reused:prior,screenAt:now+800+i*410,finishAt:now+3100+i*640})})
+  db.batches.push(batch);db.last=batch.id;persist();$('setup').hidden=true;$('start').disabled=true
+  say('助手','已收到 '+ids.length+' 份示例附件。'+(changed(draft)?'使用本批临时规则。':'沿用岗位默认规则。'));lastStatus='';view='result';popupHistory();drawRules();paint()
+}
+function skipReason(s,rules){
+  if(s.kind==='conflict'&&rules.site.mode==='必备'&&rules.site.text===original.site.text)return '本批要求“'+rules.site.text+'”，简历明确写无法到场。'
+  if(s.kind==='different'&&rules.strict)return '本批开启了方向初筛，已披露经历为视觉设计，未找到开发交付案例。'
+  return ''
+}
+function update(b){
+  let changed=false
+  for(const r of b.rows){
+    if(r.state==='waiting'&&Date.now()>=r.screenAt){
+      const s=samples[r.id];r.reason=skipReason(s,b.rules)
+      r.state=s.kind==='broken'?'broken':r.reason?'skip':'running';if(r.state==='running')b.calls++;changed=true
+    }
+    if(r.state==='running'&&Date.now()>=r.finishAt){r.state='done';changed=true}
+  }
+  return changed
+}
+const by=(b,state)=>b.rows.filter(r=>r.state===state)
+const done=b=>!b.rows.some(r=>['waiting','running'].includes(r.state))
+const best=b=>by(b,'done').filter(r=>samples[r.id].score>80).sort((a,c)=>samples[c.id].score-samples[a.id].score)
+function stats(b){return '已分析 '+by(b,'done').length+' · 初筛跳过 '+by(b,'skip').length+' · 异常 '+by(b,'broken').length}
+function restore(b){
+  batch=b;db.last=b.id;persist();lastStatus='';view='result';$('setup').hidden=true;$('start').disabled=true;$('chat').replaceChildren();say('助手','已找回 '+b.label+'。');popupHistory();drawRules();paint()
+}
+function detail(r){
+  const s=samples[r.id], box=modal(s.name+' · '+({done:'分析报告',skip:'初筛依据',broken:'文件异常'}[r.state]||'处理进度'))
+  if(r.state==='broken'){box.append(node('p','PDF 读取失败。可单独用修复后的虚构文件补传。'),button('模拟补传这一份',()=>resume(r),'primary'));return}
+  if(r.state==='done')box.append(node('strong',s.score+' / 100 · '+(s.score>80?'优秀':'其他已分析')))
+  box.append(node('h3',r.state==='skip'?'初筛原因':'匹配依据'),node('p',r.state==='skip'?r.reason:finding(r)),node('h3','简历原文'),node('blockquote',s.quote))
+  if(r.reason&&r.override)box.append(node('p','原初筛记录：'+r.reason+' 已按人工要求继续分析。'))
+  if(r.reused)box.append(node('p','复用自 '+db.batches.find(b=>b.id===r.reused)?.label))
+  if(r.repaired)box.append(node('p','此结果来自单份补传，原附件读取失败。'))
+  if(r.state==='skip')box.append(button('继续分析这份简历',()=>resume(r),'primary'))
+}
+function resume(r){
+  if(!['skip','broken'].includes(r.state))return
+  if(r.state==='skip')r.override=true;else r.repaired=true
+  r.state='running';r.finishAt=Date.now()+1800;batch.calls++;persist();$('dialog').close();say('助手','已单独处理 '+filename(r.id)+'，其余记录保留。');paint()
+}
+function finding(r){
+  if(r.id===2 && batch.rules.site.mode!=='必备')return '只接受远程工作。本批未将现场交付作为必备条件。'
+  return samples[r.id].reason
+}
+function card(box,r){
+  const s=samples[r.id],el=node('div','','result'),left=node('div',''),right=node('div','')
+  left.append(node('strong',filename(r.id)),node('p',r.state==='skip'?r.reason:r.state==='broken'?'原文件读取失败。':r.state==='done'?finding(r):r.state==='waiting'?'等待初筛':'正在完整分析'))
+  if(r.state==='done')right.append(node('span',s.score+' 分','score'),button('查看报告',()=>detail(r)))
+  if(r.state==='skip'||r.state==='broken')right.append(button(r.state==='skip'?'查看原文 · 继续分析':'补传这一份',()=>detail(r)))
+  el.append(left,right);box.append(el)
+}
+function board(){
+  const box=$('board');box.replaceChildren();$('resultpanel').hidden=!batch;if(!batch)return
+  $('board-title').textContent=view==='progress'?'文件处理进度':'本批结果'
+  $('summary').textContent=batch.label
+  if(view==='progress'){batch.rows.forEach(r=>card(box,r));return}
+  const groups=[['优秀候选人',best(batch)],['其他已分析',by(batch,'done').filter(r=>samples[r.id].score<=80)],['初筛跳过',by(batch,'skip')],['文件异常',by(batch,'broken')]]
+  for(const [label,rows] of groups){
+    if(!rows.length){if(label==='优秀候选人')box.append(node('p',done(batch)?'本批无优秀候选人。':'等待优秀候选人分析结果。','muted'));continue}
+    box.append(node('h3',label+' · '+rows.length,'card-group'));rows.forEach(r=>card(box,r))
+  }
+}
+function paint(){
+  $('date').textContent=batch?batch.label:'新批次';$('phase').textContent=batch?(done(batch)?'已完成':'处理中'):'等待提交'
+  $('counts').textContent=batch?stats(batch)+' · 模拟完整分析 '+batch.calls+' 次':'尚未提交附件'
+  $('bar').style.width=batch?(batch.rows.filter(r=>!['waiting','running'].includes(r.state)).length/batch.rows.length*100)+'%':'0%'
+  if(batch){const state=done(batch)?'done':'running';if(state==='done'&&lastStatus!=='done'){say('助手','本批已完成。'+stats(batch)+'，优秀 '+best(batch).length+' 人。');view='result'}lastStatus=state}
+  board()
+}
+function requestView(v){
+  if(!batch){say('助手','当前还没有提交批次。可以分析已选附件，或从历史批次中找回记录。');return}
+  view=v;say('助手',stats(batch)+(done(batch)?'。本批已结束。':'。正在处理同一批任务。'));board();$('resultpanel').scrollIntoView({block:'nearest'})
+}
+function chooseHistory(q){
+  const d=new Date();if(q.includes('昨天'))d.setDate(d.getDate()-1)
+  const matches=db.batches.filter(b=>!q.includes('昨天')||new Date(Number(b.id)).toDateString()===d.toDateString())
+  if(matches.length===1)restore(matches[0]);else if(matches.length){const box=modal('选择要找回的批次');for(const b of matches.slice().reverse())box.append(button(b.label+' · '+b.rows.length+' 份',()=>{$('dialog').close();restore(b)}))}else say('助手','没有找到这个日期的示例批次。')
+}
+function command(q){
+  q=q.trim();if(!q)return;say('你',q)
+  if(/昨天|历史|上次/.test(q)){chooseHistory(q);return}
+  if(!batch){
+    if(/第一条|第二条|现场/.test(q)&&/以后|永久|岗位默认/.test(q)&&/改|删|去掉|不用|保存/.test(q)){ruleEditor();say('助手','请在规则窗口核对后选择“保存为岗位默认”。');return}
+    if(/去掉|不用|删掉|加分/.test(q)&&/现场|第二条/.test(q)){draft.site.mode=q.includes('加分')?'加分':'停用';drawRules();pick();say('助手','现场交付已改为“'+draft.site.mode+'”，仅用于本批。');return}
+    if(/规则|条件|怎么筛|默认/.test(q)){ruleEditor();return}
+    if(/分析|开始|筛一下/.test(q)){start();return}
+  }else{
+    const r=batch.rows.find(x=>q.includes(samples[x.id].name))
+    if(r&&/继续|恢复/.test(q)&&r.state==='skip'){resume(r);return}
+    if(r&&['done','skip','broken'].includes(r.state)){detail(r);return}
+    if(/第二|第2/.test(q)&&q.includes('报告')){const second=best(batch)[1];if(second)detail(second);else say('助手','当前优秀名单不足两位。');return}
+    if(/条件|规则/.test(q)){ruleEditor();return}
+    if(/分析这批|开始/.test(q)){start();return}
+  }
+  if(/进度|怎么样/.test(q))requestView('progress')
+  else if(/结果|优秀|跳过/.test(q))requestView('result')
+  else say('助手','预览支持“分析这批”“查看进度”“查看结果”“上次那批”，也可指定姓名查看报告。')
+}
+$('form').onsubmit=e=>{e.preventDefault();command($('input').value);$('input').value=''}
+$('history').onchange=e=>{const b=db.batches.find(x=>x.id===e.target.value);if(b)restore(b)}
+$('close').onclick=()=>$('dialog').close();$('edit').onclick=ruleEditor;$('new').onclick=reset
+$('start').onclick=()=>command('分析这批');$('progress').onclick=()=>requestView('progress');$('result').onclick=()=>requestView('result')
+files();for(const b of db.batches)update(b)
+if(batch)restore(batch);else reset()
+setInterval(()=>{let any=false,current=false;for(const b of db.batches){if(update(b)){any=true;if(b===batch)current=true}}if(any){persist();if(current)paint();else if(!batch)pick()}},240)
+</script></body></html>

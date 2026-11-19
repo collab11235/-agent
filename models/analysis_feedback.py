@@ -2,7 +2,7 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class AnalysisFeedback(BaseModel):
@@ -12,6 +12,19 @@ class AnalysisFeedback(BaseModel):
     index: int = Field(ge=0)
     note: str = Field(min_length=1, max_length=2000)
     evidence: str = Field(default="", max_length=4000)
+
+    expected_status: Literal["supported", "partial", "missing", "conflict"] | None = None
+    expected_score: int | None = Field(default=None, ge=0, le=100, strict=True)
+
+    @model_validator(mode="after")
+    def validate_expected(self):
+        if self.section == "dimensions" and self.expected_status is not None:
+            raise ValueError("评分维度请填写期望分数。")
+        if self.section != "dimensions" and self.expected_score is not None:
+            raise ValueError("岗位条件请填写期望判断。")
+        if self.kind == "new_information" and (self.expected_status is not None or self.expected_score is not None):
+            raise ValueError("沟通补充通过复评处理，请保留原始判断标签。")
+        return self
 
     @field_validator("note")
     @classmethod

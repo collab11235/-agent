@@ -81,8 +81,8 @@ export const ResumeUpload: React.FC<Props> = ({
   }
 
   return (
-    <div className="work-page pt-4 grid gap-4 md:grid-cols-[1.5fr_1fr] items-start">
-      <section className="work-card space-y-3">
+    <div className="space-y-3 border-t border-slate-200 pt-3">
+      <section className="space-y-3">
         <div className="flex items-center justify-between gap-2"><h2 className="work-heading">上传简历</h2>
           <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">PDF / DOCX</span>
         </div>
@@ -149,7 +149,7 @@ export const ResumeUpload: React.FC<Props> = ({
 
       </section>
       <div className="space-y-4">
-        <fieldset disabled={loading} className="work-card space-y-3">
+        <details className="rounded-lg border border-slate-200 p-3"><summary className="cursor-pointer text-sm font-semibold">本次核验与追问设置</summary><fieldset disabled={loading} className="mt-3 space-y-3">
           <div className="flex items-start justify-between gap-2"><div>
             <h2 className="work-heading">本次核验</h2>
             <p className="work-muted">岗位必备项会在每位候选人的报告里逐项展示。</p>
@@ -166,8 +166,8 @@ export const ResumeUpload: React.FC<Props> = ({
               placeholder="例如：终面多问一次事故复盘" value={focus}
               onChange={event => setFocus(event.target.value)} />
           </label>
-        </fieldset>
-        <section className="work-card space-y-3">
+        </fieldset></details>
+        <section className="space-y-3">
           <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
             <input type="checkbox" checked={forceReanalysis} disabled={loading}
               onChange={event => setForceReanalysis(event.target.checked)} aria-describedby="analysis-cache-help" />

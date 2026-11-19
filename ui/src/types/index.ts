@@ -15,6 +15,7 @@ export type ScreeningOutcome =
   | 'ranked'
   | 'filtered'
   | 'review'
+  | 'prescreen_skip'
   | 'duplicate'
   | 'error'
 
@@ -209,7 +210,16 @@ export interface WSCompleteMsg {
 
 export type WSMessage = WSProgressMsg | WSResultMsg | WSCompleteMsg
 
+export interface JobConflict {
+  question: string
+  quotes: string[]
+  selected?: string | null
+}
+
 export interface JDStructured {
+  prescreen?: { conditions: string[]; skip_unrelated: boolean }
+  citations?: { item: string; quote: string }[]
+  conflicts?: JobConflict[]
   role_title: string
   seniority_level?: string
   required_skills: string[]
@@ -333,5 +343,9 @@ export interface FeedbackRecord {
   evidence: string
   created_at: string
   status: 'pending_review' | 'accepted' | 'dismissed'
-  item_snapshot: { name?: string; requirement?: string }
+  expected_status?: 'supported' | 'partial' | 'missing' | 'conflict' | null
+  expected_score?: number | null
+  review_reason?: string
+  reviewed_at?: string
+  item_snapshot: { name?: string; requirement?: string; status?: string; score?: number; reason?: string; evidence?: string; location?: { label: string } | null }
 }

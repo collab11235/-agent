@@ -11,9 +11,9 @@ from uuid import UUID
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import psycopg
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Response, UploadFile
 from fastapi.responses import HTMLResponse, StreamingResponse
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
@@ -131,11 +131,11 @@ def update_job_board(job: str, update: JobBoardSettings):
 
 
 @router.delete("/job-board", status_code=204)
-def remove_job_history(job: str):
+def remove_job_history(job: str, keep_profile: bool = False):
     if not job.strip():
         raise HTTPException(422, "请填写岗位名称。")
     try:
-        _access(history.delete_job_history, job.strip().lower())
+        _access(history.delete_job_history, job.strip().lower(), keep_profile)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from None
 
@@ -181,6 +181,19 @@ def _read_batch(key: UUID, *, include_cached_interviews=False):
     return {**row, **batch_group(row), "counts": outcome_counts(candidates), "candidates": candidates}
 
 
+@router.put("/{key}/candidates/{candidate_id}/original")
+def restore_original(key: UUID, candidate_id: UUID, file: UploadFile):
+    content = file.file.read(20 * 1024 * 1024 + 1)
+    if len(content) > 20 * 1024 * 1024:
+        raise HTTPException(413, "单份简历不能超过 20 MiB。")
+    try:
+        return _access(history.restore_original, key, candidate_id, content)
+    except KeyError:
+        raise HTTPException(404, "候选人记录不存在。") from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
 @router.get("/{key}/candidates/{candidate_id}/original.pdf")
 def original_resume_pdf(key: UUID, candidate_id: UUID, download: bool = False):
     original = _access(history.get_original_pdf, key, candidate_id)
@@ -218,7 +231,7 @@ def original_resume_docx(key: UUID, candidate_id: UUID, download: bool = False):
             f'<header><h1>{escape(filename)}</h1><a href="{download_url}">下载原始 DOCX</a></header>'
             f'<main>{body}</main></html>')
     return HTMLResponse(page, headers={**REPORT_HEADERS, "Content-Security-Policy":
-                        "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"})
+                        "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'"})
 
 
 @router.patch("/{key}", status_code=204)
@@ -477,7 +490,7 @@ def report(key: UUID, candidate_id: UUID, format: ReportFormat):
     interview = _report_interview(row, str(candidate_id))
     headers = REPORT_HEADERS.copy()
     if format == "html":
-        headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+        headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'"
         return HTMLResponse(html_report(model, row["theme"], row["role"], reassessment=interview), headers=headers)
     headers["Content-Disposition"] = 'attachment; filename="hopewise-resume-report.docx"'
     return Response(word_report(model, row["theme"], row["role"], reassessment=interview), headers=headers,
@@ -579,11 +592,19 @@ def record_analysis_feedback(key: UUID, candidate_id: UUID, feedback: AnalysisFe
 
 class FeedbackDecision(BaseModel):
     status: Literal["accepted", "dismissed"]
+    reason: str = Field(min_length=1, max_length=2000)
+
+    @field_validator('reason')
+    @classmethod
+    def require_reason(cls, value):
+        if not value.strip():
+            raise ValueError('请填写审核理由。')
+        return value.strip()
 
 
 @router.put("/{key}/candidates/{candidate_id}/analysis-feedback/{request_id}")
 def review_analysis_feedback(key: UUID, candidate_id: UUID, request_id: UUID, decision: FeedbackDecision):
-    saved = _access(history.review_analysis_feedback, key, candidate_id, request_id, decision.status)
+    saved = _access(history.review_analysis_feedback, key, candidate_id, request_id, decision.status, decision.reason)
     if saved is None:
         raise HTTPException(404, "找不到对应的反馈。")
     return saved
@@ -595,7 +616,9 @@ def feedback_dataset(key: UUID):
     if batch is None:
         raise HTTPException(404, "找不到分析批次。")
     samples = [
-        {"candidate_id": candidate_id, **record}
+        {"candidate_id": candidate_id, "resume_fingerprint": next(
+            (candidate.get("resume_fingerprint") for candidate in batch.get("candidates", [])
+             if candidate["candidate_id"] == candidate_id), None), **record}
         for candidate_id, records in batch.get("analysis_feedback", {}).items()
         for record in records
         if record.get("status") == "accepted" and record["kind"] != "new_information"
@@ -603,4 +626,18 @@ def feedback_dataset(key: UUID):
     body = json.dumps({"schema_version": 1, "batch_id": str(key), "samples": samples}, ensure_ascii=False, indent=2)
     return Response(body, media_type="application/json", headers={
         **REPORT_HEADERS, "Content-Disposition": f'attachment; filename="analysis-feedback-{key}.json"',
+    })
+
+
+@router.get("/{key}/analysis-feedback/results")
+def feedback_results(key: UUID):
+    batch = _access(history.get_batch, key)
+    if batch is None:
+        raise HTTPException(404, "找不到分析批次。")
+    payload = {"configuration": batch.get("configuration", {}), "candidates": [
+        {field: item.get(field) for field in ("candidate_id", "resume_fingerprint", "analysis")}
+        for item in batch.get("candidates", [])
+    ]}
+    return Response(json.dumps(payload, ensure_ascii=False, indent=2), media_type="application/json", headers={
+        **REPORT_HEADERS, "Content-Disposition": f'attachment; filename="analysis-results-{key}.json"',
     })

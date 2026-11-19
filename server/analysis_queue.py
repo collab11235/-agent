@@ -78,7 +78,7 @@ def list_tasks():
         saved_counts = {}
         if done_ids and conn.execute("SELECT to_regclass('hopewise_analysis_history') AS name").fetchone()["name"]:
             saved_counts = {row["id"]: row for row in conn.execute("""
-                SELECT h.id,
+                SELECT h.id, h.created_at AS archived_at,
                     count(*) FILTER (WHERE candidate->>'stage' IN ('done','review','filtered')) AS completed,
                     count(*) FILTER (WHERE candidate->>'stage' = 'error') AS failed,
                     count(*) FILTER (WHERE candidate->>'stage' = 'skipped') AS skipped

@@ -89,3 +89,25 @@ npm run build
 批量测试用真实 PDF/DOCX 合成文件和固定的模型响应，检查 60 份上传、拒绝第 61 份、重复件、损坏件、岗位评分和临时重点、HTML 转义和 Word 读取。
 
 需要验证历史数据库时，将 `HOPEWISE_TEST_DATABASE_URL` 指到空的隔离测试库，运行 `python -m pytest -q tests/test_history.py`。该测试会写入和删除合成岗位与报告。
+
+
+## 简历分析反馈与版本对比
+
+在历史候选人的“信息补充”中选择报告项目，记录漏读、结论过强或沟通补充。
+纠错可填写人工期望判断或分数，保存后确认或不采用。沟通补充继续通过现有复评草稿和确认流程更新评分。
+
+从同一批次导出纠错样本和分析结果，冻结样本后用新版本分析相同简历，再导出新批次分析结果。
+保持岗位 JD 和评分标准一致，通过简历内容摘要匹配重新生成的候选人编号，通过要求名称匹配调整过顺序的报告项目。
+运行以下命令生成对比报告。
+
+```powershell
+python -m scripts.compare_analysis_versions dataset.json baseline.json candidate.json --baseline-version v1 --candidate-version v2 --output comparison.json
+```
+
+报告包含数据摘要、有效标签数、排除数、输出覆盖、判断正确数、分数绝对误差和逐条差异。
+仅采用人工确认且提供期望标签的纠错样本。缺失输出会使样本检查失败。
+在独立留出样本上复测后，由负责人查看差异、决定发布并保存对应 Git 提交；需要回退时恢复前一提交。
+对比通过代表该样本集上的结果，正式模型质量仍需足量独立标注资料验证。
+
+WorkBuddy MCP 工具 `get_saved_analysis` 读取 Web 同一份报告，`submit_analysis_feedback` 保存顾问明确提供的反馈。
+待审核反馈可在 Web 的同一候选人下确认。结构化期望字段为 `expected_status` 或 `expected_score`，二者依项目类型填写。

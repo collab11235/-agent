@@ -224,8 +224,13 @@ def test_batch_ranking_and_exports(tmp_path, monkeypatch):
         assert batch["total"] == 60
         assert len(batch["results"]) == 60
         assert batch["completed"] == 58 and batch["failed"] == 1
-        assert batch["results"][0]["name"] == "甲"
-        assert batch["results"][0]["analysis"]["analysis_source"] == "model"
+        scored = [row for row in batch["results"] if row["score"] is not None]
+        evidence_scores = [row["analysis"]["match_summary"]["evidence_score"] for row in scored]
+        assert evidence_scores == sorted(evidence_scores, reverse=True)
+        candidate_a = next(row for row in scored if row["file_name"] == "a.docx")
+        assert candidate_a["name"] == "甲"
+        assert candidate_a["analysis"]["match_summary"]["evidence_score"] == evidence_scores[0]
+        assert candidate_a["analysis"]["analysis_source"] == "model"
         assert calls["evaluate"] == 58
         assert calls["extract"] == 0
         assert {r["stage"] for r in batch["results"]} == {"done", "skipped", "error"}
@@ -233,7 +238,7 @@ def test_batch_ranking_and_exports(tmp_path, monkeypatch):
         assert pdf_candidate["analysis"]["report"]["questions"][0]["location"]["page"] == 2
         pdf_candidate_html = client.get(f"/api/resumes/report/{sid}/{pdf_candidate['candidate_id']}.html")
         assert f"/api/resumes/preview-file/{sid}/{pdf_candidate['candidate_id']}#page=2" in pdf_candidate_html.text
-        report_base = f'/api/resumes/report/{sid}/{batch["results"][0]["candidate_id"]}'
+        report_base = f'/api/resumes/report/{sid}/{candidate_a["candidate_id"]}'
         status_page = client.get(f"/api/resumes/status/{sid}")
         assert status_page.status_code == 200
         assert "分析已结束" in status_page.text and "已完成 58 / 60" in status_page.text

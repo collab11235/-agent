@@ -11,7 +11,54 @@ class EducationRequirement(BaseModel):
     required: Optional[bool] = False
 
 
+class JobCitation(BaseModel):
+    item: str
+    quote: str
+
+
+class JobConflict(BaseModel):
+    question: str = Field(min_length=1)
+    quotes: list[str] = Field(min_length=2)
+    selected: str | None = None
+
+
+def confirmed_job_text(text: str, conflicts: list[JobConflict]) -> str:
+    """Remove only the exact rejected passages. Keep the original for display and audit."""
+    spans = []
+    for conflict in conflicts:
+        if conflict.selected not in conflict.quotes:
+            raise ValueError("请先确认岗位要求中的歧义。")
+        for quote in conflict.quotes:
+            if not quote.strip() or text.count(quote) != 1:
+                raise ValueError("歧义引文无法唯一定位到岗位原文，请重新解析。")
+            start = text.index(quote)
+            spans.append((start, start + len(quote), quote != conflict.selected))
+    spans.sort()
+    if any(left[1] > right[0] for left, right in zip(spans, spans[1:])):
+        raise ValueError("歧义引文存在重叠，请核对岗位原文。")
+    for start, end, rejected in reversed(spans):
+        if rejected:
+            text = text[:start] + text[end:]
+    return text.strip()
+
+
+class PrescreenPolicy(BaseModel):
+    conditions: list[str] = Field(default_factory=list)
+    skip_unrelated: bool = False
+
+    @field_validator("conditions")
+    @classmethod
+    def validate_conditions(cls, values):
+        rows = list(dict.fromkeys(v.strip() for v in values if v.strip()))
+        if len(rows) > 10 or any(len(v) > 200 for v in rows):
+            raise ValueError("最多 10 条初筛条件，每条最多 200 字。")
+        return rows
+
+
 class JobDescriptionStructured(BaseModel):
+    prescreen: PrescreenPolicy = Field(default_factory=PrescreenPolicy)
+    citations: list[JobCitation] = Field(default_factory=list)
+    conflicts: list[JobConflict] = Field(default_factory=list)
     role_title: str
     seniority_level: Optional[str] = None
     required_skills: list[str] = Field(default_factory=list)
@@ -265,7 +312,7 @@ class CandidateResult(BaseModel):
     stage: str = "queued"  # queued | parsing | extracting | screening | evaluating | done | error | skipped | filtered | review
     error: Optional[str] = None
     parse_method: Optional[str] = None  # primary | ocr
-    screening_outcome: Literal["ranked", "filtered", "review", "duplicate", "error"] = "ranked"
+    screening_outcome: Literal["ranked", "filtered", "review", "duplicate", "prescreen_skip", "error"] = "ranked"
     screening_reason: Optional[str] = None
     graduation_year_info: CandidateGraduationYearInfo = Field(default_factory=CandidateGraduationYearInfo)
     preview_available: bool = False
@@ -299,6 +346,7 @@ class SessionInfo(BaseModel):
 # ─── API Request/Response Models ──────────────────────────────────────────────
 
 class ParseJDRequest(BaseModel):
+    conflicts: list[JobConflict] = Field(default_factory=list)
     jd_text: str
 
 
@@ -352,6 +400,11 @@ class SaveJobProfileRequest(BaseModel):
     summary: str = Field(default="", max_length=2500)
     interview_focus: str = Field(default="", max_length=500)
     hard_gates: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def confirmed_requirements(self):
+        confirmed_job_text(self.jd_text, self.structured.conflicts)
+        return self
 
     _normalize_hard_gates = field_validator("hard_gates", mode="before")(normalize_hard_gates)
 

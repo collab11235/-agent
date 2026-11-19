@@ -332,8 +332,7 @@ async def run_pipeline(
     completed_results = await asyncio.gather(*tasks, return_exceptions=True)
 
     for (file_path, file_name, file_type, file_hash), candidate_id, res in zip(unique_files, candidate_ids, completed_results):
-        if file_type == "pdf" or isinstance(res, BaseException) or res.candidate.stage in {"error", "skipped"}:
-            original_paths[candidate_id] = file_path
+        original_paths[candidate_id] = file_path
         if isinstance(res, BaseException):
             logger.error("task_exception", session_id=session_id, error=str(res))
             if _progress[session_id][candidate_id]["stage"] not in {"done", "review", "filtered", "error"}:

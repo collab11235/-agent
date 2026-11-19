@@ -1,4 +1,5 @@
 import asyncio
+import warnings
 
 from agents.evidence import locate_quote, verified_quotes
 from agents import evidence_repair
@@ -6,6 +7,31 @@ from agents.interview_review import BROWSER_REQUIREMENT, jd_requirement_warnings
 from agents.llm_client import ModelCallError, invoke_with_retry
 from models.schemas import DimensionScore, InterviewQuestion, JobDescriptionStructured, RequirementCheck, ScoringSchema
 from tools.parse_result import SourcePart
+
+
+def test_report_serializes_secondary_evidence_in_scores_and_projects(monkeypatch):
+    from agents import resume_agent
+    from agents.orchestrator import _build_initial_state
+
+    parts = [SourcePart("第 1 页", "部署检索服务", 1), SourcePart("第 2 页", "验证故障恢复", 2)]
+    evidence = {"evidence": parts[0].text, "evidence_parts": [parts[1].text]}
+    rubric = {"dimensions": [{"name": "ops", "label": "运维", "description": "服务交付", "max_points": 100}]}
+    state = _build_initial_state("", "sample.pdf", "pdf", "test", "candidate", {"role_title": "服务开发"}, rubric)
+    state.update(raw_text="\n".join(p.text for p in parts), source_parts=parts)
+
+    async def reply(chain, inputs):
+        return {"resume": {}, "scores": [{"name": "ops", "score": 80, "reason": "原文支持", **evidence}],
+                "report": {"summary": "服务开发", "project_matches": [
+                    {"title": "检索服务", "relation": "direct", "relevance": "交付与验证", **evidence}]}}
+
+    monkeypatch.setattr(resume_agent, "_get_eval_chain", lambda: None)
+    monkeypatch.setattr(resume_agent, "invoke_with_retry", reply)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message="Pydantic serializer warnings.*", category=UserWarning)
+        result = asyncio.run(resume_agent.evaluate_node(state))
+    evaluation = result["evaluation"]
+    for row in (evaluation["dimensions"][0], evaluation["report"]["project_matches"][0]):
+        assert row["evidence_refs"][0]["location"]["page"] == 2
 
 
 def test_pdf_formatting_recovers_exact_page_excerpt_without_removing_meaningful_punctuation():

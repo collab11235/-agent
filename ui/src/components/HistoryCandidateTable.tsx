@@ -1,6 +1,8 @@
-import { ChevronDown, FileText } from 'lucide-react'
-import type { ReactNode } from 'react'
-import { getHistoryOriginalDocxUrl, getHistoryOriginalPdfUrl, getHistoryReportUrl } from '../api/client'
+import { ChevronDown } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { getHistoryReportUrl } from '../api/client'
+import { CandidateDocuments } from './CandidateDocuments'
+import { RowMenu } from './RowMenu'
 import type { CandidateOutcome, FollowUpStatus, OutcomeStatus, ScoreLines } from '../types'
 
 export const followUpLabels: Record<FollowUpStatus, string> = {
@@ -36,6 +38,7 @@ interface CandidateRow {
   fallbackStatus?: string
   batch?: BatchDisplay
   hasReport: boolean
+  fingerprint?: string | null
   hasOriginalPdf?: boolean
   hasOriginalDocx?: boolean
   canSelect: boolean
@@ -55,11 +58,12 @@ export function HistoryScoringRule({ version }: { version: ScoringVersion }) {
   </span>
 }
 
-export function HistoryCandidateTable({ rows, label, selection, onSelect, disabled = false }: {
+export function HistoryCandidateTable({ rows, label, selection, onSelect, onRestored, disabled = false }: {
+  onRestored: () => void
   rows: CandidateRow[]; label: string; selection: string[]; onSelect: (key: string, checked: boolean) => void; disabled?: boolean
 }) {
   const hasBatch = rows.some(row => row.batch)
-  const hasActions = rows.some(row => row.hasReport || row.hasOriginalPdf || row.retryAction || /\.pdf$/i.test(row.fileName))
+  const [document, setDocument] = useState<CandidateRow>()
   const first = rows[0]?.batch
   const sharedVersion = first && rows.every(row => row.batch?.rubric_version === first.rubric_version &&
     row.batch.score_lines.excellent_above === first.score_lines.excellent_above &&
@@ -77,7 +81,7 @@ export function HistoryCandidateTable({ rows, label, selection, onSelect, disabl
           <th role="columnheader" scope="col" className="history-score">当前分</th>
           <th role="columnheader" scope="col" className="history-status">处理状态</th>
           {hasBatch && <th role="columnheader" scope="col" className="history-batch">岗位</th>}
-          {hasActions && <th role="columnheader" scope="col" className="history-actions">操作</th>}
+          <th role="columnheader" scope="col" className="history-actions xl:w-[20rem]">操作</th>
         </tr></thead>
         <tbody role="rowgroup">{rows.map(row => {
           const name = row.name || row.fileName
@@ -123,26 +127,25 @@ export function HistoryCandidateTable({ rows, label, selection, onSelect, disabl
               {!sharedVersion && <details className="mt-1.5 text-xs text-slate-600"><summary className="cursor-pointer">评分规则 · {row.batch.rubric_version.slice(0, 8)}</summary>
                 <div className="mt-1"><HistoryScoringRule version={row.batch} /></div></details>}
             </>}</td>}
-            {hasActions && <td role="cell" className="history-actions">{row.hasReport && <div className="flex flex-wrap gap-1.5">
-              {!import.meta.env.VITE_HOPEWISE_REMOTE_PREVIEW && <button type="button" className={`history-action ${status === 'priority_review' ? 'history-action-primary' : ''}`}
-                onClick={row.onReview}>信息补充</button>}
-              <a className="history-action" aria-label="查看 HTML 报告" href={getHistoryReportUrl(row.batchId, row.candidateId, 'html')} target="_blank" rel="noreferrer">HTML</a>
-              <a className="history-action" aria-label="下载 Word 报告" href={getHistoryReportUrl(row.batchId, row.candidateId, 'docx')}>Word</a>
-            </div>}{row.hasOriginalPdf ? <div className={`flex flex-wrap items-center gap-1.5 ${row.hasReport ? 'mt-2' : ''}`}>
-              <a className="history-action gap-1.5 border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
-                href={getHistoryOriginalPdfUrl(row.batchId, row.candidateId)} target="_blank" rel="noreferrer"><FileText size={13} aria-hidden="true" />原始简历 PDF</a>
-            </div> : row.hasOriginalDocx ? <div className={`flex flex-wrap items-center gap-1.5 ${row.hasReport ? 'mt-2' : ''}`}>
-              <a className="history-action gap-1.5 border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
-                href={getHistoryOriginalDocxUrl(row.batchId, row.candidateId)} target="_blank" rel="noreferrer"><FileText size={13} aria-hidden="true" />查看原始 DOCX</a>
-              <a className="history-action" href={getHistoryOriginalDocxUrl(row.batchId, row.candidateId, true)}>下载 DOCX</a>
-            </div> : !row.retryAction && <p className={`${row.hasReport ? 'mt-2 ' : ''}text-xs text-slate-500`}>原件未保存</p>}
-              {row.retryAction && <div className={row.hasReport || row.hasOriginalPdf || row.hasOriginalDocx ? 'mt-2' : ''}>{row.retryAction}</div>}
-              {row.onDelete && <button type="button" className="mt-2 text-xs text-rose-700 hover:underline"
-                disabled={disabled} onClick={row.onDelete}>删除此简历记录</button>}
-            </td>}
+            <td role="cell" className="history-actions xl:w-[20rem]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {row.hasReport
+                  ? <a className="history-action border-brand-600 bg-brand-600 text-white hover:bg-brand-700" target="_blank" rel="noopener noreferrer"
+                      href={getHistoryReportUrl(row.batchId, row.candidateId, 'html')} title="在新窗口打开 HTML 报告">分析报告</a>
+                  : <button className="history-action" disabled title="此记录尚未生成报告">分析报告</button>}
+                <button className="history-action" onClick={() => setDocument(row)}>查看简历</button>
+                {!import.meta.env.VITE_HOPEWISE_REMOTE_PREVIEW &&
+                  <button className="history-action" disabled={!row.hasReport} title={row.hasReport ? undefined : '此记录尚未生成报告'} onClick={row.onReview}>复核与补充</button>}
+                {row.onDelete && <RowMenu>
+                  <button className="history-action text-rose-700" disabled={disabled} onClick={row.onDelete}>删除本次记录</button>
+                </RowMenu>}
+              </div>
+              {row.retryAction && <div className="mt-2">{row.retryAction}</div>}
+            </td>
           </tr>
         })}</tbody>
       </table>
     </div>
+    {document && <CandidateDocuments row={document} initialView="original" onRestored={onRestored} onClose={() => setDocument(undefined)} />}
   </div>
 }

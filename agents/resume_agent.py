@@ -22,12 +22,13 @@ from pydantic import ValidationError
 from core.config import get_settings
 from core.logging_config import get_logger
 from core.model_settings import get_model_config
+from agents.prescreen import screen_resume
 from agents.match_summary import summarize_match
 from models.schemas import ScoreLines
 from server.history_view import outcome_status
 from agents.evidence import locate_quote, verified_quotes
 from agents.evidence_repair import repair_scores
-from models.schemas import EvaluationResult, JobDescriptionStructured, ResumeAssessment, ScoringSchema
+from models.schemas import EvidenceReference, EvaluationResult, JobDescriptionStructured, ResumeAssessment, ScoringSchema
 from agents.interview_review import (
     common_questions, explicit_customer_requirements, jd_requirement_warnings, metric_conflict_questions, prioritize_questions, required_items, verify_requirements,
 )
@@ -161,6 +162,14 @@ async def parse_file_node(state: ResumeState) -> dict[str, Any]:
     if re.match(r"简历分析\s*Agent\s*(?:[·•]\s*)?候选人报告", result.text.lstrip()) and "评分依据" in result.text:
         return {"stage": "error", "error": "这个文件是已生成的候选人分析报告，请上传原始简历。"}
 
+    job = state["jd_structured"]
+    policy = job.get("prescreen") or {}
+    if (policy.get("conditions") or policy.get("skip_unrelated")) and not job.get("manual_prescreen_override"):
+        await _emit(state["session_id"], state["candidate_id"], "initial_screen", "正在初筛岗位条件…")
+        reason = await screen_resume(job, result.text)
+        if reason:
+            return {"stage": "skipped", "parse_method": result.method,
+                    "screening_outcome": "prescreen_skip", "screening_reason": reason}
     return {
         "raw_text": result.text,
         "source_parts": result.parts,
@@ -226,7 +235,7 @@ async def evaluate_node(state: ResumeState) -> dict[str, Any]:
             if quotes:
                 scores.append(row.model_copy(update={
                     "evidence": quotes[0][0], "location": quotes[0][1], "evidence_parts": [],
-                    "evidence_refs": [{"evidence": quote, "location": loc} for quote, loc in quotes[1:]],
+                    "evidence_refs": [EvidenceReference(evidence=quote, location=loc) for quote, loc in quotes[1:]],
                     "evidence_status": "verified",
                 }))
             else:
@@ -248,7 +257,7 @@ async def evaluate_node(state: ResumeState) -> dict[str, Any]:
             if title and quotes:
                 projects.setdefault(title, item.model_copy(update={
                     "evidence": quotes[0][0], "location": quotes[0][1], "evidence_parts": [],
-                    "evidence_refs": [{"evidence": quote, "location": loc} for quote, loc in quotes[1:]],
+                    "evidence_refs": [EvidenceReference(evidence=quote, location=loc) for quote, loc in quotes[1:]],
                     "evidence_status": "verified",
                 }))
             elif len(title) >= 4 and (located := locate_quote(title, parts)):
@@ -306,7 +315,7 @@ def build_resume_graph():
     builder.add_node("evaluate", evaluate_node)
     builder.add_edge(START, "parse_file")
     builder.add_conditional_edges(
-        "parse_file", lambda state: "end" if state["stage"] == "error" else "evaluate",
+        "parse_file", lambda state: "end" if state["stage"] in {"error", "skipped"} else "evaluate",
         {"evaluate": "evaluate", "end": END},
     )
     builder.add_edge("evaluate", END)

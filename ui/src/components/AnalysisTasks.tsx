@@ -6,6 +6,7 @@ interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
   uploadProgress: number | null
+  onBatchCompleted: (batchId: string) => void
   submissionId?: string
   onView: (batchId: string) => void
 }
@@ -29,7 +30,7 @@ function summary(task: AnalysisTask) {
   return parts.join(' · ')
 }
 
-export function AnalysisTasks({ open, onOpenChange, uploadProgress, submissionId, onView }: Props) {
+export function AnalysisTasks({ open, onOpenChange, uploadProgress, submissionId, onView, onBatchCompleted }: Props) {
   const [tasks, setTasks] = useState<AnalysisTask[]>([])
   const [notifications, setNotifications] = useState<AnalysisTask[]>([])
   const [error, setError] = useState('')
@@ -63,7 +64,9 @@ export function AnalysisTasks({ open, onOpenChange, uploadProgress, submissionId
         setTasks(items)
         setError('')
         setLoaded(true)
-        if (ready.length) setNotifications(current => [...current, ...ready])
+        const finished = ready.find(task => task.status === 'done')
+        if (finished) onBatchCompleted(finished.id)
+        if (ready.length) setNotifications(current => [...ready, ...current].slice(0, 30))
       } catch {
         if (!stopped) setError('暂时无法获取任务，请稍后重试。')
       } finally {
@@ -74,7 +77,7 @@ export function AnalysisTasks({ open, onOpenChange, uploadProgress, submissionId
     refresh.current()
     const timer = window.setInterval(() => refresh.current(), 2500)
     return () => { stopped = true; window.clearInterval(timer) }
-  }, [])
+  }, [onBatchCompleted])
 
   useEffect(() => {
     if (submissionId) {
@@ -101,21 +104,39 @@ export function AnalysisTasks({ open, onOpenChange, uploadProgress, submissionId
     }
   }
 
+  const panelRoot = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    function outside(event: PointerEvent) {
+      if (!panelRoot.current?.contains(event.target as Node)) onOpenChange(false)
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === 'Escape') { onOpenChange(false); panelRoot.current?.querySelector('button')?.focus() }
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [open, onOpenChange])
+
   const pending = tasks.filter(active)
   const recent = tasks.filter(task => !active(task))
   const notification = notifications[0]
   const uploadLabel = uploadProgress === null ? '' : uploadProgress < 100 ? `上传 ${uploadProgress}%` : '正在入队'
 
-  return <div className="ml-auto flex items-center">
-    <button type="button" className="work-button gap-2" aria-expanded={open} aria-controls="analysis-task-panel"
+  return <div ref={panelRoot} className="relative flex items-center text-slate-800">
+    <button type="button" className="flex items-center gap-2 rounded-lg border border-slate-500 bg-slate-700 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-600" aria-expanded={open} aria-controls="analysis-task-panel"
       onClick={() => onOpenChange(!open)}>
       <ListTodo size={17} aria-hidden="true" />
       分析任务
       {(uploadLabel || pending.length > 0) &&
         <span className="rounded-full bg-blue-100 px-2 text-xs text-blue-900">{uploadLabel || `${pending.length} 批进行中`}</span>}
+      {!uploadLabel && !pending.length && notification && <span className="rounded-full bg-blue-100 px-2 text-xs text-blue-900">有新结果</span>}
     </button>
 
-    {open && <section id="analysis-task-panel" aria-label="分析任务" className="fixed right-3 top-24 z-40 max-h-[75vh] w-[min(28rem,calc(100vw-1.5rem))] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-xl"
+    {open && <section id="analysis-task-panel" aria-label="分析任务" className="absolute right-0 top-full mt-3 z-40 max-h-[75vh] w-[min(28rem,calc(100vw-1.5rem))] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-xl"
       onKeyDown={event => { if (event.key === 'Escape') onOpenChange(false) }}>
       <div className="flex items-center justify-between gap-2">
         <h2 className="work-heading">分析任务</h2>
@@ -136,9 +157,10 @@ export function AnalysisTasks({ open, onOpenChange, uploadProgress, submissionId
                 {label(task)}
               </span>
             </div>
+            <p className="mt-1 text-xs text-slate-500">{task.archived_at ? '归档于' : '提交于'} {new Date(task.archived_at || task.created_at).toLocaleString('zh-CN')} · 批次 {task.id.slice(0, 8)}</p>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
               <span className="text-slate-600">{task.detail || (task.status === 'done' ? summary(task) : `${task.total} 份简历`)}</span>
-              {task.status === 'done' && <button type="button" className="work-button" onClick={() => onView(task.id)}>查看结果</button>}
+              {task.status === 'done' && <button type="button" className="work-button" onClick={() => { dismiss(task.id); onView(task.id) }}>查看结果</button>}
               {(task.status === 'failed' || task.status === 'interrupted') && <button type="button" className="work-button"
                 disabled={Boolean(retrying)} onClick={() => void retry(task.id)}>重新排队</button>}
             </div>
@@ -146,17 +168,6 @@ export function AnalysisTasks({ open, onOpenChange, uploadProgress, submissionId
         </div>)}
     </section>}
 
-    {notification && <aside role="status" className={`animate-fade-in fixed bottom-4 right-3 z-50 w-[min(24rem,calc(100vw-1.5rem))] rounded-xl border border-slate-200 border-l-4 bg-white p-4 text-sm shadow-xl ${notification.status === 'done' && !notification.failed ? 'border-l-emerald-500' : 'border-l-amber-500'}`}>
-      <div className="flex items-start justify-between gap-2">
-        <strong>{notification.job_name} · {label(notification)}</strong>
-        <button type="button" aria-label="关闭任务提醒" className="text-slate-600" onClick={() => dismiss(notification.id)}><X size={17} /></button>
-      </div>
-      <p className="mt-1 text-slate-600">{notification.detail || summary(notification)}</p>
-      <button type="button" className="work-button mt-3" onClick={() => {
-        dismiss(notification.id)
-        if (notification.status === 'done') onView(notification.id)
-        else onOpenChange(true)
-      }}>{notification.status === 'done' ? '查看结果' : '查看任务'}</button>
-    </aside>}
+
   </div>
 }

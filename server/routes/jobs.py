@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from models.schemas import (
     GetSavedJobResponse,
     ListSavedJobsResponse,
+    confirmed_job_text,
     ParseJDRequest,
     ParseJDResponse,
     SaveJobProfileRequest,
@@ -84,9 +85,33 @@ async def _parse_response(text: str) -> ParseJDResponse:
         raise HTTPException(502, "模型未能完成岗位解析，请检查设置中的模型连接后重试。") from None
 
 
+@router.post("/prescreen/defaults")
+async def prescreen_defaults(body: ParseJDRequest):
+    from agents.prescreen import suggest_conditions
+    try:
+        text = confirmed_job_text(body.jd_text, body.conflicts)
+        if not text or len(text) > MAX_JD_LENGTH:
+            raise ValueError("请输入有效岗位描述。")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    try:
+        return await suggest_conditions(text)
+    except Exception as exc:
+        raise HTTPException(502, "生成初筛条件失败，请重试或手动填写。") from exc
+
+
 @router.post("/parse", response_model=ParseJDResponse)
 async def parse_jd(body: ParseJDRequest):
-    return await _parse_response(body.jd_text)
+    try:
+        text = confirmed_job_text(body.jd_text, body.conflicts)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    result = await _parse_response(text)
+    if body.conflicts:
+        if result.structured.conflicts:
+            raise HTTPException(422, "确认后仍有相互冲突的条件，请核对或修改岗位原文。")
+        result.structured = result.structured.model_copy(update={"conflicts": body.conflicts})
+    return result
 
 
 @router.post("/parse/batch", response_model=BatchJDResponse)

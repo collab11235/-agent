@@ -17,6 +17,7 @@ from core.logging_config import get_logger, setup_logging
 from core.model_settings import ModelSettingsError, load_model_config
 from server.analysis_queue import run_queue
 from server.routes import history, jobs, resumes, settings as settings_router, themes, export as export_router
+from server.routes.flywheel import router as flywheel_router
 from server.ws.manager import manager
 
 setup_logging()
@@ -60,6 +61,7 @@ app.add_middleware(
 app.include_router(jobs.router)
 app.include_router(themes.router)
 app.include_router(history.router)
+app.include_router(flywheel_router)
 app.include_router(resumes.router)
 app.include_router(export_router.router)
 app.include_router(settings_router.router)
