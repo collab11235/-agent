@@ -119,6 +119,11 @@ def restore_original(key: UUID, candidate_id: UUID, content: bytes):
         return {"format": "pdf" if pdf else "docx"}
 
 
+def get_original_docx(batch_id: UUID, candidate_id: UUID) -> tuple[str, bytes] | None:
+    original = get_original_resume(batch_id, candidate_id)
+    return original if original and original[0].lower().endswith(".docx") and original[1].startswith(b"PK\x03\x04") else None
+
+
 def get_original_pdf(batch_id: UUID, candidate_id: UUID) -> tuple[str, bytes] | None:
     original = get_original_resume(batch_id, candidate_id)
     return original if original and original[1].startswith(b"%PDF-") else None

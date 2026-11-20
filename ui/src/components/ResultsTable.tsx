@@ -4,7 +4,7 @@ import type { CandidateProgress, MatchVerdict, OutcomeStatus } from '../types'
 import { getAnalysisReportUrl, getResumePreviewUrl } from '../api/client'
 import { CandidateBrief, matchVerdictLabels } from './CandidateBrief'
 import { CandidateReviewDialog } from './CandidateReviewDialog'
-import { outcomeLabels } from './HistoryCandidateTable'
+import { outcomeLabels, processingLabel } from './HistoryCandidateTable'
 
 interface Props {
   candidates: CandidateProgress[]
@@ -26,7 +26,7 @@ function ScoreBadge({ score, status }: { score?: number; status?: OutcomeStatus 
   )
 }
 
-function StatusBadge({ stage, verdict, outcome }: { stage: string; verdict?: MatchVerdict; outcome?: OutcomeStatus }) {
+function StatusBadge({ stage, screening, verdict, outcome }: { stage: string; screening?: string; verdict?: MatchVerdict; outcome?: OutcomeStatus }) {
   if (outcome && outcome !== 'other') {
     const ready = outcome === 'advance'
     return <span className={`flex items-center gap-1 text-xs font-medium ${ready ? 'text-emerald-700' : 'text-amber-800'}`}>
@@ -58,12 +58,12 @@ function StatusBadge({ stage, verdict, outcome }: { stage: string; verdict?: Mat
   )
   if (stage === 'skipped') return (
     <span className="flex items-center gap-1 text-xs text-amber-600 font-medium">
-      <AlertTriangle className="w-3.5 h-3.5" /> 已跳过
+      <AlertTriangle className="w-3.5 h-3.5" /> {processingLabel(stage, screening)}
     </span>
   )
   if (stage === 'error') return (
     <span className="flex items-center gap-1 text-xs text-red-500 font-medium">
-      <XCircle className="w-3.5 h-3.5" /> 处理失败
+      <XCircle className="w-3.5 h-3.5" /> 分析失败
     </span>
   )
   return (
@@ -242,7 +242,7 @@ export const ResultsTable: React.FC<Props> = ({ candidates, sessionId, historySa
                       {!c.analysis?.match_summary && c.score != null && <span className="mt-1 block text-xs text-slate-500">旧版评分</span>}
                     </td>
                     <td className="px-4 py-3">
-                      <StatusBadge stage={c.stage} verdict={c.analysis?.match_summary?.verdict} outcome={c.outcome?.status} />
+                      <StatusBadge stage={c.stage} screening={c.screeningOutcome} verdict={c.analysis?.match_summary?.verdict} outcome={c.outcome?.status} />
                       {c.analysis?.analysis_source && <p className="mt-1 text-xs text-slate-600">
                         {c.analysis.analysis_source === 'cache' ? '复用缓存结果' : '本轮调用模型'}
                       </p>}

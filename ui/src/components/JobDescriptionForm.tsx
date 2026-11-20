@@ -1,11 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AxiosError } from 'axios'
 import { JobRequirementsReview } from './JobRequirementsReview'
 import { WorkbenchDialog } from './WorkbenchDialog'
 import { JobBatchParser } from './JobBatchParser'
 import { useJobTasks, type JobTask } from './JobParseTasks'
 import { ChevronRight, Loader2, Plus, Trash2 } from 'lucide-react'
-import { api, deleteSavedJob, getSavedJob, listSavedJobs, parseJD, previewJD, saveJobProfile } from '../api/client'
+import { usePrescreenDraft } from './usePrescreenDraft'
+import { deleteSavedJob, getSavedJob, listSavedJobs, parseJD, previewJD, saveJobProfile } from '../api/client'
 import type {
   JDStructured,
   SavedJobSummary,
@@ -64,7 +65,7 @@ export function JobDescriptionForm(props: Props) {
   const revision = tasks.filter(task => task.state === '已保存').length
   return <>
     <JobForm {...props} revision={revision} />
-    {tasks.filter(task => task.visited && task.result && task.state === '待审查').map(task =>
+    {tasks.filter(task => task.result && task.state === '待审查').map(task =>
       <JobForm key={task.id} {...props} newJobRequest={0} review={task} visible={current === task.id} />)}
   </>
 }
@@ -105,10 +106,37 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
   const [interviewFocus, setInterviewFocus] = useState('')
   const [summary, setSummary] = useState('')
   const [requiredSkills, setRequiredSkills] = useState('')
-  const [screenText, setScreenText] = useState('')
+  const screen = usePrescreenDraft()
+  const { text: screenText, busy: screenBusy, note: screenNote } = screen
+  const scoreRequest = useRef<AbortController>()
+  const updateTimer = useRef<number>()
+  const [queuedSave, setQueuedSave] = useState(false)
+  const [editingChoice, setEditingChoice] = useState(false)
+  const activeQuestion = useRef(0)
+  const questionPosition = useRef<{ node: HTMLElement; top: number; scroll: HTMLElement }>()
+  function rememberQuestionPosition() {
+    const scroll = resultHeading.current?.closest<HTMLElement>('.work-dialog-content')
+    const node = scroll?.querySelector<HTMLElement>(`[data-review-question="${activeQuestion.current}"]`)
+    if (!scroll || !node) return
+    const box = node.getBoundingClientRect()
+    const viewport = scroll.getBoundingClientRect()
+    if (box.bottom > viewport.top && box.top < viewport.bottom)
+      questionPosition.current = { node, top: box.top, scroll }
+  }
+  useLayoutEffect(() => {
+    const anchor = questionPosition.current
+    questionPosition.current = undefined
+    if (anchor?.node.isConnected) anchor.scroll.scrollTop += anchor.node.getBoundingClientRect().top - anchor.top
+  }, [preview])
+  const humanFields = useRef({ summary: false, skills: false })
+  const [scoreUpdated, setScoreUpdated] = useState(false)
+  function cancelUpdates() {
+    scoreRequest.current?.abort()
+    window.clearTimeout(updateTimer.current)
+  }
+  useEffect(() => cancelUpdates, [])
+
   const [skipUnrelated, setSkipUnrelated] = useState(false)
-  const [screenBusy, setScreenBusy] = useState(false)
-  const [screenNote, setScreenNote] = useState('')
   const conditions = [...new Set(nonEmptyLines(screenText))]
   const invalidScreen = conditions.length > 10 || conditions.some(row => [...row].length > 200)
   const [hardGateText, setHardGateText] = useState('')
@@ -138,11 +166,11 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
   }, [revision])
 
   useEffect(() => {
-    if (!editorOpen || !preview || !revealParsed.current || !resultHeading.current) return
+    if ((review && !visible) || !editorOpen || !preview || !revealParsed.current || !resultHeading.current) return
     revealParsed.current = false
     resultHeading.current.focus({ preventScroll: true })
     resultHeading.current.scrollIntoView({ block: 'start' })
-  }, [editorOpen, preview])
+  }, [editorOpen, preview, visible])
 
   const refreshSavedJobs = async () => {
     setLoadingSavedJobs(true)
@@ -157,13 +185,17 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
     }
   }
 
-  const applyParsedJD = (text: string, structured: JDStructured, schema: ScoringSchema, brief = '', focus = '') => {
+  const applyParsedJD = (text: string, structured: JDStructured, schema: ScoringSchema, brief = '', focus = '', saved = false) => {
+    cancelUpdates()
+    setEditingChoice(false)
+    setScoreUpdated(false)
+    setResolving(false)
+    humanFields.current = { summary: false, skills: false }
     setResolutionError('')
     setJdText(text)
     setPreview(structured)
-    setScreenText((structured.prescreen?.conditions ?? []).join('\n'))
+    screen.reset(structured.prescreen?.conditions ?? [], saved)
     setSkipUnrelated(Boolean(structured.prescreen?.skip_unrelated))
-    setScreenNote('')
     setDims(schema.dimensions)
     setScoreSource(schema.generation_source)
     setAnchorDrafts(new Map())
@@ -203,6 +235,7 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
         setPreview({ ...preview, citations: res.structured.citations, conflicts: res.structured.conflicts })
       } else {
         applyParsedJD(jdText, res.structured, res.scoring_schema, res.summary)
+        void screen.generate(jdText, res.structured.conflicts ?? [])
       }
       if (editingSavedJob) setSaveName(editingSavedJob)
     } catch (err: unknown) {
@@ -230,7 +263,7 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
       }
       setViewJob(null)
       revealParsed.current = true
-      applyParsedJD(job.jd_text, job.structured, job.scoring_schema, job.summary, job.interview_focus)
+      applyParsedJD(job.jd_text, job.structured, job.scoring_schema, job.summary, job.interview_focus, true)
       setHardGateText((job.hard_gates ?? []).join('\n'))
       setQuick(null)
       setEditingSavedJob(job.name)
@@ -264,6 +297,11 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
   }, [newJobRequest])
 
   function startNewJob() {
+    cancelUpdates()
+    screen.reset([], false)
+    setResolving(false)
+    setScoreUpdated(false)
+    setResolutionError('')
     setEditorOpen(true)
     setEditingSavedJob('')
     setSavedText('')
@@ -289,9 +327,13 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
     const result = review.result
     applyParsedJD(review.text, result.structured, result.scoring_schema, result.summary)
     setEditorOpen(true)
+    const timer = window.setTimeout(() => void screen.generate(review.text, result.structured.conflicts ?? []), 0)
+    return () => window.clearTimeout(timer)
   }, [review?.id])
 
   function closeEditor() {
+    setQueuedSave(false)
+    setEditingChoice(false)
     if (review) jobs.later()
     else setEditorOpen(false)
   }
@@ -350,45 +392,49 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
     setShowAddForm(false)
   }
 
-  async function confirmRequirement(index: number, choice: string) {
-    if (!preview || resolving || loading || saveLoading) return false
-    const conflicts = (preview.conflicts ?? []).map((item, i) => i === index ? { ...item, selected: choice } : item)
-    if (conflicts.some(item => !item.selected)) {
-      setPreview({ ...preview, conflicts })
-      return true
-    }
-    setResolving(true)
+  function updateScore(conflicts: NonNullable<JDStructured['conflicts']>) {
+    cancelUpdates()
+    setQueuedSave(false)
+    const request = new AbortController()
+    scoreRequest.current = request
     setResolutionError('')
-    try {
-      const res = await parseJD(jdText, conflicts)
-      setPreview(res.structured)
-      setScreenText('')
-      setSkipUnrelated(false)
-      setScreenNote('岗位要求已更新，请重新核对初筛条件。')
-      setRequiredSkills(res.structured.required_skills.join('\n'))
-      setDims(res.scoring_schema.dimensions)
-      setScoreSource(res.scoring_schema.generation_source)
-      setAnchorDrafts(new Map())
-      setSummary(res.summary)
-      setSaveSuccess(null)
-      return true
-    } catch (error) {
-      const detail = error instanceof AxiosError ? error.response?.data?.detail : null
-      setResolutionError(typeof detail === 'string' ? detail : '更新岗位要求失败，请重新确认。')
-      return false
-    } finally { setResolving(false) }
+    setScoreUpdated(false)
+    setResolving(true)
+    // Coalesce quick corrections before sending the expensive analysis request.
+    updateTimer.current = window.setTimeout(async () => {
+      try {
+        const res = await parseJD(jdText, conflicts, request.signal)
+        if (request.signal.aborted) return
+        rememberQuestionPosition()
+        setPreview(res.structured)
+        if (!humanFields.current.skills) setRequiredSkills(res.structured.required_skills.join('\n'))
+        if (!humanFields.current.summary) setSummary(res.summary)
+        setDims(res.scoring_schema.dimensions)
+        setScoreSource(res.scoring_schema.generation_source)
+        setAnchorDrafts(new Map())
+        setScoreUpdated(true)
+      } catch (error) {
+        if (request.signal.aborted) return
+        const detail = error instanceof AxiosError ? error.response?.data?.detail : null
+        setResolutionError(typeof detail === 'string' ? detail : '更新评分表失败，请重试。')
+      } finally {
+        if (!request.signal.aborted) setResolving(false)
+      }
+    }, 350)
   }
 
-  async function generateScreen() {
-    if (!preview || pending || screenBusy) return
-    setScreenBusy(true)
-    setScreenNote('')
-    try {
-      const res = await api.post<{ conditions: string[] }>('/api/jobs/prescreen/defaults', { jd_text: jdText, conflicts: preview.conflicts })
-      setScreenText(res.data.conditions.join('\n'))
-      setScreenNote(res.data.conditions.length ? '建议已填入，编辑后保存岗位即可生效。' : '岗位原文没有明确的初筛条件，可手动填写。')
-    } catch { setScreenNote('生成失败，当前条件仍保留，可重试或手动填写。') }
-    finally { setScreenBusy(false) }
+  function confirmRequirement(index: number, choice: string) {
+    if (!preview || loading || saveLoading) return false
+    activeQuestion.current = index
+    rememberQuestionPosition()
+    const conflicts = (preview.conflicts ?? []).map((item, i) => i === index ? { ...item, selected: choice } : item)
+    setPreview({ ...preview, conflicts })
+    setSaveSuccess(null)
+    if (conflicts.every(item => item.selected)) {
+      updateScore(conflicts)
+      void screen.generate(jdText, conflicts, true)
+    }
+    return true
   }
 
   const structuredForUse = (structured: JDStructured) => ({
@@ -397,8 +443,22 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
     required_skills: [...new Set(nonEmptyLines(requiredSkills))],
   })
 
+  function saveBlocker() {
+    if (loading) return '正在解析岗位描述。'
+    if (!preview || !jdText.trim()) return '请先解析岗位描述。'
+    if (editingChoice) return '所选要求尚未确认，请先点击「确认要求」。'
+    if (pending) return '还有待确认的岗位要求，请选定后点击「确认要求」。'
+    if (resolutionError) return resolutionError
+    if (!saveName.trim()) return '请填写岗位配置名称。'
+    if (invalidScreen) return '请检查初筛条件，最多 10 条，每条最多 200 字。'
+    if (hardGateError) return hardGateError
+    if (anchorErrors.size) return '请展开评分表检查评分示例，每个维度最多 5 条，每条最多 200 字。'
+    if (!totalOk) return '请检查评分表，每个维度都需要名称、依据和正分值，合计须为 100 分。'
+    return ''
+  }
+  const blocked = saveBlocker()
   const handleProceed = async () => {
-    if (!preview || invalidScreen || screenBusy || pending || resolving || hardGateError || anchorErrors.size) return
+    if (!preview || invalidScreen || pending || editingChoice || resolving || resolutionError || hardGateError || anchorErrors.size) return
     let savedName = jdText.trim() === savedText.trim() ? editingSavedJob : undefined
     const schema = configuredSchema()
     if (review || preview.conflicts?.length || conditions.length || skipUnrelated || preview.prescreen?.conditions.length || preview.prescreen?.skip_unrelated) {
@@ -412,7 +472,7 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
   }
 
   const handleSaveJob = async () => {
-    if (!preview || invalidScreen || screenBusy || pending || resolving || !jdText.trim() || !saveName.trim() || !totalOk || hardGateError || anchorErrors.size) return
+    if (!preview || blocked || resolving || saveLoading) return
     setSaveLoading(true)
     setSaveError(null)
     setSaveSuccess(null)
@@ -447,6 +507,12 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
       setSaveLoading(false)
     }
   }
+
+  useEffect(() => {
+    if (!queuedSave || resolving) return
+    setQueuedSave(false)
+    if (!blocked) void handleSaveJob()
+  }, [queuedSave, resolving, blocked])
 
   return (
     <>
@@ -515,15 +581,27 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
       {editorOpen && (!review || visible) && <WorkbenchDialog title={review ? '岗位解析审查' : editingSavedJob ? '编辑岗位' : '新建岗位'}
         wide
         description="已有解析可直接调整；只在岗位原文变化后重新提取。"
-        busy={loading || quickLoading || saveLoading || resolving || screenBusy} onClose={closeEditor}
-        footer={<><button className="work-button" onClick={closeEditor} disabled={loading || saveLoading || resolving || screenBusy}>{review ? '稍后审查' : '取消'}</button>
-          <button className="work-button work-primary" disabled={invalidScreen || screenBusy || pending || resolving || !totalOk || !preview || !saveName.trim() || loading || saveLoading || Boolean(hardGateError) || anchorErrors.size > 0} onClick={() => void handleSaveJob()}>{saveLoading ? '正在保存…' : review ? '确认并保存岗位' : '保存岗位'}</button></>}>
-      <fieldset disabled={resolving || saveLoading || screenBusy} className="min-w-0">
+        busy={loading || quickLoading || saveLoading} onClose={closeEditor}
+        footer={<>
+          <div role="status" className="mr-auto self-center text-sm text-slate-700">
+            {saveError || blocked || (queuedSave ? '评分表更新后将自动保存。' : resolving ? '正在按已确认的要求更新评分表。' : screenBusy ? '初筛建议生成中，可保存当前已填写的条件。' : '')}
+            {resolutionError && <button type="button" className="ml-2 underline" onClick={() => updateScore(preview?.conflicts ?? [])}>重试评分更新</button>}
+          </div>
+          {queuedSave && <button type="button" className="work-button" onClick={() => setQueuedSave(false)}>取消自动保存</button>}
+          <button className="work-button" onClick={closeEditor} disabled={loading || quickLoading || saveLoading}>{review ? '稍后审查' : '取消'}</button>
+          <button className="work-button work-primary" disabled={Boolean(blocked) || saveLoading || queuedSave}
+            onClick={() => resolving ? setQueuedSave(true) : void handleSaveJob()}>{saveLoading ? '正在保存…' : queuedSave ? '等待评分表' : resolving ? '更新完成后保存' : review ? '确认并保存岗位' : '保存岗位'}</button></>}>
+      <div onChangeCapture={() => setQueuedSave(false)}>
+      <fieldset disabled={saveLoading} className="min-w-0">
       <form onSubmit={handleSubmit} className="work-card space-y-4">
         <textarea
           value={jdText}
           disabled={loading || loadingSavedJob || quickLoading}
           onChange={e => {
+            cancelUpdates()
+            screen.reset([], false)
+            setResolving(false)
+            setResolutionError('')
             setJdText(e.target.value)
             setPreview(null)
             setQuick(null)
@@ -567,24 +645,28 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
       {preview && (
         <div className="mt-8 space-y-4">
           <h3 ref={resultHeading} tabIndex={-1} className="work-heading scroll-mt-4">{preview.role_title}</h3>
-          <JobRequirementsReview text={jdText} job={{ ...preview, required_skills: nonEmptyLines(requiredSkills) }} busy={loading || resolving || saveLoading || screenBusy} onConfirm={confirmRequirement} />
+          <JobRequirementsReview text={jdText} job={{ ...preview, required_skills: nonEmptyLines(requiredSkills) }} busy={loading || saveLoading} onConfirm={confirmRequirement}
+            onEditingChange={editing => { setEditingChoice(editing); if (editing) setQueuedSave(false) }} />
           <section className="work-card space-y-2">
             <div className="flex items-center justify-between gap-2"><h3 className="work-heading">自动初筛</h3>
-              <button type="button" className="work-button" disabled={pending || resolving || saveLoading || screenBusy}
-                onClick={generateScreen}>{screenBusy ? '正在生成…' : '生成默认初筛条件'}</button></div>
+              <button type="button" className="work-button" disabled={saveLoading || screenBusy}
+                onClick={() => void screen.generate(jdText, preview.conflicts ?? [])}>{screenBusy ? '正在生成…' : '重新生成建议'}</button></div>
             <label className="block text-sm">初筛条件（每行一条）
-              <textarea className="work-input mt-1 block w-full" rows={3} value={screenText} disabled={screenBusy || resolving || saveLoading}
-                onChange={e => setScreenText(e.target.value)} placeholder="例如：能到客户现场交付" /></label>
+              <textarea className="work-input mt-1 block w-full" rows={3} value={screenText} disabled={saveLoading}
+                onChange={e => screen.edit(e.target.value)} placeholder="例如：能到客户现场交付" /></label>
             <p className="work-muted">明确冲突才跳过完整分析。缺少证据继续分析；不填条件且关闭下方选项时直接完整分析。</p>
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={skipUnrelated} disabled={resolving || saveLoading}
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={skipUnrelated} disabled={saveLoading}
               onChange={e => setSkipUnrelated(e.target.checked)} />同时跳过已披露经历方向明显不相关的简历</label>
             {invalidScreen && <p role="alert">最多 10 条条件，每条最多 200 字。</p>}
+            {screen.suggestions.map(rule => <div key={rule} className="flex items-center justify-between gap-2 text-sm">
+              <span>{rule}</span><button className="work-button" type="button" disabled={saveLoading} onClick={() => screen.adopt(rule)}>添加此条</button>
+            </div>)}
             {screenNote && <p role="status" className="work-muted">{screenNote}</p>}
           </section>
-          {Boolean(preview.conflicts?.length) && <p className="work-muted">{pending ? '请确认各处歧义，系统将按最终要求重新生成建议评分表。' : '修改已确认要求后，将重新生成建议评分表。'}</p>}
-          {resolutionError && <p role="alert" className="work-alert work-alert-error">{resolutionError}</p>}
+          {Boolean(preview.conflicts?.length) && <p className="work-muted">{pending ? '请确认各处歧义，系统将按最终要求重新生成建议评分表。' : resolving ? '本次选择已记录，正在更新评分表。可继续审查或稍后返回。' : scoreUpdated ? '评分表已按当前选择更新。' : '修改已确认要求后，将更新建议评分表。'}</p>}
+          {resolutionError && <p role="alert" className="work-alert work-alert-error">{resolutionError} <button type="button" className="work-button" onClick={() => updateScore(preview.conflicts ?? [])}>重试更新评分表</button></p>}
           <details className="work-card"><summary className="cursor-pointer font-semibold">建议评分表 · {dims.length} 个维度 · {total} 分</summary>
-          <div className="mt-3 rounded-xl border border-blue-200 bg-blue-50 p-5">
+          <fieldset disabled={resolving || saveLoading} className="mt-3 rounded-xl border border-blue-200 bg-blue-50 p-5">
             <div className="mb-2 flex flex-wrap items-start justify-between gap-3">
               <div>
                 {!showingSavedScoring && <p role="status" className="text-sm font-semibold text-emerald-700">岗位解析完成</p>}
@@ -725,18 +807,18 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
                 {total !== 100 ? `各维度分值之和必须为 100 分，当前为 ${total} 分。` : '请补齐每个维度的名称、评分依据和正数分值。'}
               </p>
             )}
-          </div>
+          </fieldset>
 
           </details>
           <details className="work-card"><summary className="cursor-pointer font-semibold">其他岗位配置</summary>
           <div className="mt-3 space-y-3">
             <h3 className="mb-3 text-lg font-semibold text-green-900">岗位要求</h3>
             <label className="block text-sm mb-3">岗位总结
-              <textarea value={summary} maxLength={2500} onChange={e => setSummary(e.target.value)}
+              <textarea value={summary} maxLength={2500} onChange={e => { humanFields.current.summary = true; setSummary(e.target.value) }}
                 className="block mt-1 w-full rounded-lg border p-2 bg-white" rows={3} />
             </label>
             <label className="block text-sm mb-3">岗位必备技能
-              <textarea value={requiredSkills} onChange={e => setRequiredSkills(e.target.value)}
+              <textarea value={requiredSkills} onChange={e => { humanFields.current.skills = true; setRequiredSkills(e.target.value) }}
                 className="work-input block mt-1 w-full" rows={2} placeholder="每行一项，在候选人报告里逐项核验" />
             </label>
             <label className="block text-sm font-medium">岗位面试重点（可选）
@@ -815,7 +897,7 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
             <button
               type="button"
               onClick={handleProceed}
-              disabled={invalidScreen || screenBusy || pending || resolving || !totalOk || dims.length === 0 || Boolean(hardGateError) || saveLoading || anchorErrors.size > 0}
+              disabled={invalidScreen || pending || editingChoice || resolving || Boolean(resolutionError) || !totalOk || dims.length === 0 || Boolean(hardGateError) || saveLoading || anchorErrors.size > 0}
               className="flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-600 text-white font-semibold text-sm hover:bg-brand-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-md"
             >
               {preview.conflicts?.length ? '保存并上传简历' : '确认配置，上传简历'} <ChevronRight className="w-4 h-4" />
@@ -823,6 +905,7 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
           </div>
         </div>
       )}
+      </div>
       </WorkbenchDialog>}
     </>
   )

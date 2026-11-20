@@ -80,6 +80,8 @@ export type MatchVerdict = 'gate_conflict' | 'needs_review' | 'strong' | 'modera
 export type OutcomeStatus = 'advance' | 'priority_review' | 'backup' | 'filtered' | 'other'
 export interface ScoreLines { excellent_above: number; mismatch_below: number }
 export interface CandidateOutcome {
+  match_points?: { title: string; detail: string }[]
+  mismatch_below?: number | null
   initial_score: number | null
   current_score: number | null
   confirmed_at: string | null
@@ -269,7 +271,7 @@ export interface SavedJobProfile {
 
 export interface ScreeningRule { requirement: string; statement: string }
 export type ReportFormat = 'html' | 'docx'
-export type ArchiveFormat = ReportFormat | 'pdf'
+export type ArchiveFormat = ReportFormat | 'pdf' | 'original_docx'
 
 export type AppStep = 'jd' | 'upload' | 'processing' | 'results'
 

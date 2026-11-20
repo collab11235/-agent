@@ -11,7 +11,14 @@ export const followUpLabels: Record<FollowUpStatus, string> = {
 
 export const outcomeLabels: Record<OutcomeStatus, string> = {
   advance: '优秀', priority_review: '优先复核', backup: '备选',
-  filtered: '岗位不匹配', other: '分析失败或跳过',
+  filtered: '岗位不匹配', other: '未评分',
+}
+
+export function processingLabel(stage?: string, screening?: string) {
+  if (stage === 'error') return '分析失败'
+  if (stage !== 'skipped') return undefined
+  if (screening === 'prescreen_skip') return '初筛跳过'
+  return screening === 'duplicate' ? '重复简历跳过' : '已跳过'
 }
 
 const badgeColors: Record<OutcomeStatus, string> = {
@@ -113,7 +120,7 @@ export function HistoryCandidateTable({ rows, label, selection, onSelect, onRest
             </td>
             <td role="cell" className="history-status">
               <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${badgeColors[status ?? 'other']}`}>
-                {status ? outcomeLabels[status] : row.fallbackStatus || '未评分'}
+                {row.fallbackStatus || (status ? outcomeLabels[status] : '未评分')}
               </span>
               {reason && (reason !== short ? <details className="group mt-2 text-xs leading-relaxed text-slate-600">
                 <summary className="flex cursor-pointer list-none items-start gap-1.5"><span className="break-words group-open:hidden">{short}</span>

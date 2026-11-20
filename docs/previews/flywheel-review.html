@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>数据飞轮 · 简历分析 Agent 交互预览</title>
+<style>
+:root{color-scheme:light;--ink:#16243b;--muted:#58697e;--line:#dce3ed;--purple:#4f46df;--pale:#efefff;--green:#18765b}
+*{box-sizing:border-box}body{margin:0;background:#f6f8fb;color:var(--ink);font:15px/1.65 "Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif}button{font:inherit;cursor:pointer;color:inherit}button:focus-visible,summary:focus-visible{outline:3px solid #6366f1;outline-offset:3px}[hidden]{display:none!important}
+header{height:64px;background:#101a2f;color:white;display:flex;align-items:center;padding:0 28px;gap:12px}.brandmark{width:32px;height:32px;display:grid;place-items:center;border-radius:9px;background:#5750e5;font-weight:800;font-size:21px}header b{font-size:19px}header small{margin-left:auto;color:#d7deed}aside{position:absolute;top:64px;bottom:0;min-height:calc(100vh - 64px);width:188px;background:white;border-right:1px solid var(--line);padding:24px 12px}.navitem{display:flex;align-items:center;gap:12px;padding:10px 16px;margin-bottom:5px;color:#64748b;font-weight:600}.navitem i{font:21px/1 system-ui;width:20px;text-align:center}.active{background:var(--pale);color:#4439c6;border-radius:8px;border-left:3px solid var(--purple);padding-left:13px}
+main{margin-left:188px;padding:36px clamp(22px,4vw,70px) 56px;max-width:1510px}.titleline,.space,.actions,.tabs,.dialoghead{display:flex;align-items:center;gap:10px}.space,.titleline,.dialoghead{justify-content:space-between}h1,h2,h3,p{margin:0}h1{font-size:32px;letter-spacing:-1px}h2{font-size:22px;line-height:1.45}h3{font-size:16px}.muted,small{color:var(--muted)}.subtitle{margin-top:4px}.tabs{gap:22px;margin:23px 0 20px;border-bottom:1px solid var(--line)}.tab{border:0;background:none;padding:9px 1px 12px;color:var(--muted);border-bottom:3px solid transparent}.tab[aria-pressed=true]{font-weight:700;color:var(--purple);border-color:var(--purple)}.num{margin-left:6px;font:600 12px system-ui;background:#e9edf5;border-radius:8px;padding:2px 7px}.tab[aria-pressed=true] .num{background:#e4e2ff}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(210px,27%);gap:20px;align-items:start}.card{background:white;border:1px solid var(--line);border-radius:13px;box-shadow:0 2px 7px #1f305008}.issue{padding:24px}.pill{display:inline-block;background:#fff3d6;color:#88550c;border-radius:5px;padding:2px 9px;font-size:12px;font-weight:700}.pill.ok{background:#e7f5ee;color:var(--green)}.issue h2{margin:12px 0 5px}.source{border:1px solid var(--line);border-radius:9px;padding:15px 17px;margin:18px 0}.sourcehead{margin-bottom:10px;font-size:14px}.pair{display:grid;grid-template-columns:1fr 1.4fr;gap:14px}.pair small{display:block;margin-bottom:3px}.pair strong{font-weight:600}.advice{padding:13px 16px;border-left:3px solid #8985ee;background:#f5f5ff;border-radius:0 6px 6px 0}.advice strong{color:#4138ad}.actions{margin-top:21px;flex-wrap:wrap}.btn{border:1px solid #cbd4e2;border-radius:7px;padding:7px 14px;background:white;font-weight:600}.btn:hover{background:#f1f4f9}.btn.primary{background:var(--purple);color:white;border-color:var(--purple)}.btn.primary:hover{background:#4037c4}.link{background:transparent;border:0;padding:3px 0;color:#4840c2;font-size:14px;font-weight:600}.link:hover{text-decoration:underline}.side{padding:19px}.side h3{margin-bottom:9px}.side dl{margin:0 0 14px}.side dl div{display:flex;justify-content:space-between;border-bottom:1px solid #edf0f5;padding:8px 0;gap:8px}.side dt{color:var(--muted)}.side dd{margin:0;font-weight:700}.side p{font-size:13px;margin:8px 0}.empty{padding:34px}.empty p{margin:8px 0 18px}.foot{font-size:12px;margin-top:14px;color:#627185}#notice{margin-top:12px;color:var(--green)}.results{margin-top:16px;padding:12px 15px;background:#ecf7f2;border-radius:8px}.results p{font-size:14px}
+dialog{width:min(680px,90vw);max-height:85vh;border:1px solid var(--line);border-radius:14px;padding:0;color:var(--ink);box-shadow:0 22px 70px #13213b40}dialog::backdrop{background:#111c345c}.dialoghead{position:sticky;top:0;background:white;padding:17px 22px;border-bottom:1px solid var(--line)}.dialogbody{padding:18px 22px 24px}.excerpt{border:1px solid var(--line);border-radius:9px;padding:12px 15px;margin:10px 0}.excerpt .pair{margin-top:7px}.x{border:0;background:#f1f4f8;width:32px;height:32px;border-radius:6px;font-size:18px}.statusline{margin:10px 0 0}.history{font-size:14px;margin-top:10px;color:var(--muted)}
+@media(max-width:1120px){main{padding:26px 22px}.grid{grid-template-columns:minmax(0,1fr) 212px;gap:12px}.issue{padding:18px}.pair{gap:8px}}
+aside{position:fixed}.navitem:is(button){width:100%;text-align:left;font:inherit;font-weight:600;border:0;background:transparent}.navitem.active:is(button){background:var(--pale);box-shadow:inset 3px 0 var(--purple)}.sectionnav{display:flex;gap:5px;background:#e9edf4;padding:4px;border-radius:9px;width:max-content;margin:18px 0}.sectionnav button,.steps button{background:transparent;border:0;border-radius:6px;padding:6px 15px;color:var(--muted);font-weight:600}.sectionnav [aria-pressed=true],.steps [aria-pressed=true]{background:white;color:#3730a3;box-shadow:0 1px 4px #24375b21}.btn:disabled{opacity:.45;cursor:not-allowed}.pad{padding:22px}.block{margin-top:16px}.eyebrow{display:block;font-size:13px;color:var(--muted);margin-bottom:4px}.steps{display:flex;flex-wrap:wrap;gap:5px;background:#f2f4f8;padding:5px;border-radius:8px;margin:18px 0}.board{min-width:0}.tag{display:inline-block;border:1px solid #d9deeb;background:#f5f7fa;border-radius:5px;font:600 12px/1.7 system-ui;padding:1px 7px;color:#536175}.catalog{margin-top:14px}.catalog,.reviewtable{width:100%;border-collapse:collapse}.catalog th,.reviewtable th{text-align:left;background:#f5f7fa;color:var(--muted);font-size:13px}.catalog td,.catalog th,.reviewtable td,.reviewtable th{padding:9px 12px;border-bottom:1px solid var(--line)}.catalog td:first-child{font-weight:600}.field{display:block;margin:14px 0 5px;font-weight:600}input,select,textarea{font:inherit;color:var(--ink);border:1px solid #bdc9da;border-radius:7px;padding:8px 10px;background:white}textarea{display:block;min-height:155px;width:100%;resize:vertical;line-height:1.7}input:focus,select:focus,textarea:focus{outline:2px solid #938df1;outline-offset:1px}.compare{display:grid;grid-template-columns:1fr 1fr;gap:12px}.compare article,.sample{padding:13px;border:1px solid var(--line);border-radius:8px}.compare p,.prose{white-space:pre-wrap;overflow-wrap:anywhere}.compare p{margin-top:6px;padding:4px 7px}.add{background:#e5f6ec;color:#16563c}.del{background:#fff0ec;color:#883f2b}.warntext{color:#964e14}.columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(200px,28%);gap:16px;align-items:start}.settingsgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.settingsgrid label input,.settingsgrid label select{display:block;width:100%}.settingsgrid label{font-weight:600}.settingsgrid small{font-weight:400}.timeline{margin:12px 0;padding-left:20px}.timeline li{padding:5px 0}.foot{border-top:1px solid var(--line);padding-top:10px}.toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:10px}details>summary{color:#4b44ae;cursor:pointer}.results.warn{background:#fff4e4}.side .tag{margin:3px 2px}.preview-status{margin-bottom:12px}
+.loop-panel{padding:22px 24px;border-top:3px solid #7268dd}.loop-title{display:flex;align-items:baseline;justify-content:space-between;gap:16px}.track{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:12px;margin:22px 0 0}.stage{position:relative;border:1px solid #d7dfea;background:#f8fafc;border-radius:8px;padding:12px 4px;color:#32405a;font-weight:650}.stage:not(:last-child):after{content:'›';position:absolute;right:-11px;color:#75839a}.stage:hover,.stage:focus-visible{background:var(--pale);color:#40369d}.stage:last-child{background:#eaf6f1;border-color:#badcca;color:#20664c}.returnpath{position:relative;margin:0 6.5%;padding-top:8px;border:1px dashed #97b9ae;border-top:0;border-radius:0 0 7px 7px;text-align:center;height:18px}.returnpath:before{content:'▴';color:#628675;position:absolute;left:-5px;top:-6px}.returnpath span{background:white;color:#416c5b;padding:0 9px;font-size:12px}.routes{margin-top:26px;display:grid;grid-template-columns:1fr 1fr;gap:16px}.route{padding:19px 22px}.route p{margin:7px 0 13px;color:var(--muted)}.library-head{display:flex;align-items:center;justify-content:space-between;gap:14px}.method{margin-top:14px;padding:19px 22px}.method dl{display:grid;grid-template-columns:78px 1fr;gap:5px 12px;margin:13px 0}.method dt{color:var(--muted)}.method dd{margin:0}.source-link{font-size:12px;color:#5b6983}.exp-actions{display:flex;flex-wrap:wrap;gap:11px;align-items:center;margin-top:12px}.recallbox{margin-top:14px}.recallbox .results{margin:9px 0}.stage-detail p{margin:8px 0}.method .pill{white-space:nowrap}
+.libtools{display:flex;align-items:end;gap:10px;flex-wrap:wrap;margin-top:14px}.libtools label{display:grid;gap:3px;font-size:13px;color:var(--muted)}.libtools input{width:220px}.libtools select{max-width:165px}.libbody{display:grid;grid-template-columns:minmax(225px,.8fr) minmax(0,1.65fr);gap:16px;margin-top:16px;align-items:start}.liblist{padding:8px}.librow{display:block;text-align:left;border:1px solid transparent;border-radius:7px;background:white;width:100%;padding:12px}.librow[aria-pressed=true]{background:var(--pale);border-color:#d9d6ff}.librow small{display:block;margin-top:4px}.librow+.librow{margin-top:4px}.libdetail{padding:20px;min-width:0}.libdetail .steps button{padding:5px 10px}.managerform textarea{min-height:65px}.managerform input:not([type=checkbox]),.managerform select{width:100%}.libmeta{margin:10px 0;color:var(--muted);font-size:13px}.liblog{border-top:1px solid var(--line);padding:9px 0}.ruletext{white-space:pre-wrap;overflow-wrap:anywhere}.libdetail .source{margin:12px 0}.checkok{color:#14664f}.checkbad{color:#9a402b}
+.simplewrap{max-width:920px}.simplewrap .space{align-items:center}.quietmenu{margin:0;position:relative}.quietmenu summary{font-size:14px}.quietmenu[open]>div{padding:12px;display:grid;gap:6px;min-width:166px;background:white;border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 20px #25354918;position:absolute;right:0;z-index:3}.simpleitem{padding:18px 0;border-top:1px solid var(--line)}.simpleitem:first-child{margin-top:16px}.simpleitem .toolbar{margin-top:12px}.simpleitem p{margin:5px 0}.simple-search{width:min(100%,410px)}.casepair{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:15px 0}.casepair article{padding:15px;border:1px solid var(--line);border-radius:9px}.casepair strong{display:block;margin:5px 0}.casepair .bad{border-color:#d59c73;background:#fff8ef}.advbox{margin:14px 0}.simple-flow{margin:16px 0 0;border-top:1px solid var(--line);padding-top:12px}.simple-flow summary{font-size:14px}.simplewrap .intro{margin:6px 0 16px;color:var(--muted)}.managerform .advbox[open]{padding:12px;border:1px solid var(--line);border-radius:7px}
+</style></head><body>
+<header><span class="brandmark" aria-hidden="true">≡</span><b>简历分析 Agent</b><small>交互预览 · 模拟数据</small></header>
+<aside aria-label="工作台导航示意"><div class="navitem"><i>⊞</i>分析工作台</div><div class="navitem"><i>▤</i>岗位解析</div><div class="navitem"><i>◷</i>历史看板</div><button id="flynav" class="navitem active" aria-current="page"><i aria-hidden="true">↻</i>数据飞轮</button><button id="setnav" class="navitem"><i aria-hidden="true">⚙</i>设置</button></aside>
+<main><div class="titleline"><h1>数据飞轮</h1><button class="link" id="reset">重置演示</button></div>
+<p class="subtitle muted">按问题确认处理原则。每条建议都可以回到简历原文。</p>
+<nav id="sectionnav" class="sectionnav" aria-label="飞轮功能"><button id="overviewNav">本批概览</button><button id="issuesNav">待处理问题</button><button id="experienceNav">经验库</button><button id="promptsNav">提示词管理</button></nav>
+<div id="issuesPage"><div class="tabs" aria-label="问题筛选"><button class="tab" id="pending" aria-pressed="true">待确认<span class="num"></span></button><button class="tab" id="processed" aria-pressed="false">已处理<span class="num"></span></button></div>
+<div class="grid"><section id="content" aria-label="问题列表"></section>
+<section class="card side"><h3>本批复核</h3><p>验收岗位 · 至少五年工作经验</p><dl><div><dt>模拟简历</dt><dd>20 份</dd></div><div><dt>年限矛盾</dt><dd>3 份</dd></div><div><dt>合并后需确认</dt><dd>1 类</dd></div></dl>
+<strong>常规记录抽查</strong><p>本例另选 2 份，分别覆盖一次跳过和一次放行。</p><button class="link" id="spot">查看抽查示例 ↗</button><hr><strong>同类情况怎样处理</strong><p>从本批轨迹提炼适用方法，验证后供相似任务使用。</p><button class="link" id="fromCaseToExperience">进入经验库 ↗</button></section></div>
+</div><section id="workspace" class="board" hidden></section><p id="notice" role="status" aria-live="polite"></p><p class="foot">本地交互演示 · 复核、复测和连接测试使用模拟结果；修改保存在此浏览器，不调用模型。</p></main>
+<dialog id="reader" aria-labelledby="dialogtitle"><div class="dialoghead"><h2 id="dialogtitle"></h2><button class="x" id="close" aria-label="关闭">×</button></div><div class="dialogbody" id="dialogbody"></div></dialog>
+<script>
+const get=id=>document.getElementById(id);
+const records=[
+ {id:'04',years:2,dates:'2023年07月－2026年09月'},
+ {id:'40',years:1,dates:'2024年01月－2026年02月'},
+ {id:'47',years:1,dates:'2023年09月－2026年09月'}
+];
+const captions={open:'待确认',accepted:'已采纳 · 待复测',dismissed:'暂不采纳',verified:'模拟复测通过',live:'关联版本已启用'};
+let state='open', view='pending';
+function pair(r){
+ return '<div class="pair"><div><small>首页 · 总年限自述</small><strong>“'+r.years+'年工作经验”</strong></div><div><small>工作经历 · 任职区间</small><strong>'+r.dates+'</strong></div></div>';
+}
+function showDialog(title,body){get('dialogtitle').textContent=title;get('dialogbody').innerHTML=body;get('reader').showModal();}
+function evidence(){
+ showDialog('3 份简历原文摘录','<p class="muted">这三份都被五年门槛跳过。仅所列的一段任职，就已超过各自的首页自述。</p>'+records.map(r=>'<article class="excerpt"><h3>'+r.id+' 号简历</h3>'+pair(r)+'</article>').join(''));
+}
+function draw(message=''){
+ const isOpen=state==='open',here=(view==='pending')===isOpen;
+ for(const id of ['pending','processed']){
+  const el=get(id);el.setAttribute('aria-pressed',String(id===view));
+  el.querySelector('.num').textContent=String(Number((id==='pending')===isOpen));
+ }
+ if(!here){
+  const waiting=view==='pending';
+  get('content').innerHTML='<article class="card empty"><h2>'+(waiting?'待确认问题已清空':'还没有已处理的问题')+'</h2><p class="muted">'+(waiting?'本批唯一的问题已处理，可回看决定和复测状态。':'确认一项处理原则后，可以在这里查看样例和复测进度。')+'</p><button class="btn" data-action="switch">'+(waiting?'查看已处理':'返回待确认')+'</button></article>';
+ }else{
+  const manage='<button class="btn primary" data-action="manage">打开关联提示词</button>';
+  const buttons={open:'<button class="btn primary" data-action="accept">同意这个处理办法</button><button class="link" data-action="dismiss">暂不采纳</button>',accepted:'<button class="btn primary" data-action="openLib">查看相关经验</button><button class="link" data-action="manage">调整初筛提示词</button>',verified:manage,live:manage,dismissed:'<button class="btn" data-action="reopen">重新处理</button>'};
+  const note={open:'',accepted:'已保留 3 份样例及其期望结果。修改对象为「自动初筛」。',dismissed:'本次建议已搁置。需要重新判断时，可以将它放回待确认。',verified:'关联草案已完成模拟对照，可前往确认启用。',live:'关联版本已在演示中新批次生效。本批历史仍沿用 v1。'};
+  get('content').innerHTML='<article class="card issue"><div class="space"><span class="pill '+(state==='verified'?'ok':'')+'">'+captions[state]+'</span><small>自动初筛 · 3 份简历</small></div><h2>工作年限前后矛盾</h2><p class="muted">首页自述低于所列任职时长，初筛仍按自述跳过了这 3 份简历。</p><div class="source"><div class="sourcehead space"><b>47 号 · 原文对照</b><button class="link" data-action="evidence">查看 3 份原文 ↗</button></div>'+pair(records[2])+'</div><div class="advice"><strong>AI 建议</strong><p>遇到年限冲突，标为「待确认」，保留继续分析入口。</p></div>'+(note[state]?'<p class="history">'+note[state]+'</p>':'')+(state==='verified'?'<div class="results"><strong>3 / 3 符合预期 · 模拟结果</strong><p>04、40、47 号：原决定「跳过」 → 模拟新版「待确认」。</p></div>':'')+'<div class="actions">'+buttons[state]+'</div></article>';
+ }
+ get('notice').textContent=message;
+}
+function changeView(to){view=to;draw();get(to).focus();}
+get('pending').onclick=()=>changeView('pending');get('processed').onclick=()=>changeView('processed');
+get('content').onclick=event=>{
+ const action=event.target.closest('button')?.dataset.action;
+ if(action==='openLib'){Object.assign(experienceView,{screen:'list',query:'年限',stage:'全部环节',job:'不限岗位',status:'全部状态'});shell('experience');return;}
+ if(action==='manage'){
+  if(state==='open')state='accepted';
+  view='processed';save();openTemplate('screen',state==='live'?'history':state==='verified'?'test':'edit',true);return;
+ }
+ if(action==='evidence'){evidence();return;}
+ if(action==='switch'){changeView(view==='pending'?'processed':'pending');return;}
+ const choices={accept:['accepted','processed','建议已采纳，3 份样例待复测。'],dismiss:['dismissed','processed','已标记暂不采纳。'],reopen:['open','pending','问题已重新进入待确认。']};
+ if(!choices[action])return;
+ const [next,tab,message]=choices[action];state=next;view=tab;save();draw(message);get(tab).focus();
+};
+get('spot').onclick=()=>showDialog('常规记录抽查示例','<p class="muted">模拟抽查各取一份常规跳过和放行记录。两份均未发现需要合并进本次问题的矛盾。</p><article class="excerpt"><h3>14 号 · 原决定「跳过」</h3>'+pair({years:4,dates:'2024年07月－2026年02月'})+'<p>自述低于五年；已列任职时长也未超出自述。</p></article><article class="excerpt"><h3>64 号 · 原决定「放行」</h3>'+pair({years:5,dates:'2023年09月－2026年09月'})+'<p>自述达到五年。仅展示一段经历，适合继续分析。</p></article>');
+get('close').onclick=()=>get('reader').close();get('reader').onclick=e=>{if(e.target===get('reader')){const r=get('reader').getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)get('reader').close();}};
+const defs={
+ screen:{name:'自动初筛',scope:'启用自动初筛的岗位',text:'按已确认的岗位条件核对简历原文。\n原文明示不符合条件时，记录对应条件和依据并跳过。\n信息缺失时继续完整分析。',addition:'当一段任职日期已经明显超过自述工作年限，两处证据矛盾时，标为待确认并继续分析。同期项目不可重复累加。'},
+ review:{name:'AI 复核',scope:'复核队列及抽查样本',text:'独立核对岗位条件及必要原文，再查看初次决定。\n输出原决定有依据、建议纠正或证据不足需确认，并附原文。',addition:'针对年限疑点，同时定位首页自述和任职日期，说明两处证据如何影响复核结论。'}
+};
+const readonly=[
+ ['岗位解析','提取职责、必备条件和加分项。'],['初筛条件建议','根据岗位原文建议初筛条件。'],['完整分析','对照岗位逐项判断并提供原文依据。'],['证据修复','为分析中的判断重新定位原文。'],['评分表生成','根据岗位生成评分维度。'],['面试信息导入','提取面试中新增的事实。'],['面试复评','基于面试补充信息重新评估。'],['主题生成','生成分析主题与关注点。']
+];
+const key='resume-flywheel-preview-20261120-r1';
+const ids='01 04 07 10 14 17 20 24 27 30 34 37 40 44 47 50 54 57 60 64'.split(' ');
+const anomalies=['04','40','47'];
+const escapeHtml=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const time=()=>new Date().toLocaleString('zh-CN',{hour12:false});
+function initial(){
+ const models={};
+ for(const [k,v] of Object.entries(defs))models[k]={active:1,versions:[{n:1,text:v.text,at:'演示初始版本',note:'初始模板',issue:false}],draft:null,events:[]};
+ return {models,settings:{mode:'same',model:'review-standard',scope:'疑点及常规抽查',sample:2,budget:30000},issue:'open',experiences:{}};
+}
+let data=initial();
+try{const stored=JSON.parse(localStorage.getItem(key));if(stored?.models?.screen?.versions&&stored?.models?.review?.versions&&stored?.settings&&captions[stored.issue])data=stored;}catch{}
+data.experiences??={};state=data.issue;view=state==='open'?'pending':'processed';
+let page='issues',selected='screen',step='edit',detail=false,all=false,settingInput=null,connection='',scenario='pass';
+function save(){data.issue=state;try{localStorage.setItem(key,JSON.stringify(data));}catch{}}
+function selectedModel(){return data.models[selected];}
+function activeVersion(m){return m.versions.find(v=>v.n===m.active);}
+function setStatus(text=''){get('notice').textContent=text;}
+function syncIssue(){
+ const m=data.models.screen;
+ if(activeVersion(m).issue)state='live';
+ else if(m.draft?.issue)state=m.draft.test?.scenario==='pass'?'verified':'accepted';
+ else if(['live','verified'].includes(state))state='accepted';
+ save();
+}
+function linkButton(action,label){return '<button class="link" data-do="'+action+'">'+label+'</button>';}
+function btn(action,label,primary=false,disabled=false){return '<button class="btn'+(primary?' primary':'')+'" data-do="'+action+'"'+(disabled?' disabled':'')+'>'+label+'</button>';}
+function shell(to){
+ page=to;get('issuesPage').hidden=to!=='issues';get('workspace').hidden=to==='issues';get('sectionnav').hidden=to==='settings';
+ for(const [id,current] of [['flynav',to!=='settings'],['setnav',to==='settings']]){get(id).classList.toggle('active',current);if(current)get(id).setAttribute('aria-current','page');else get(id).removeAttribute('aria-current');}
+ for(const tab of ['overview','issues','prompts','experience'])get(tab+'Nav').setAttribute('aria-pressed',String(to===tab));
+ document.querySelector('h1').textContent=to==='settings'?'设置':'数据飞轮';
+ const subtitle=document.querySelector('.subtitle');subtitle.hidden=to==='experience'||to==='overview';subtitle.textContent={issues:'对照原文，决定是否采纳处理建议。',prompts:'查看和调整模型分析时使用的指令。',settings:'选择下一批简历使用的复核模型。'}[to]||'';
+ setStatus();if(to==='overview')overview();else if(to==='experience')library();else if(to==='issues')draw();else if(to==='settings')renderSettings();else if(detail)renderDetail();else catalog();
+}
+function createDraft(m,issue){
+ if(!m.draft){
+  const base=activeVersion(m);
+  m.draft={n:Math.max(...m.versions.map(v=>v.n))+1,base:m.active,text:base.text+(m.active===1?'\n'+defs[selected].addition:''),note:issue?'修正 04、40、47 号年限矛盾的处理原则':'调整'+defs[selected].name+'的处理原则',issue,test:null};
+ }else if(issue&&!m.draft.issue){m.draft.issue=true;m.draft.test=null;}
+}
+function openTemplate(id,tab='edit',issue=false){
+ selected=id;detail=true;step=tab;scenario='pass';
+ if(issue&&state!=='live'){createDraft(selectedModel(),true);syncIssue();}
+ shell('prompts');
+}
+function catalog(){
+ let rows=Object.entries(defs).map(([id,t])=>{const m=data.models[id];return '<tr><td>'+t.name+'</td><td>'+t.scope+'</td><td><span class="tag">v'+m.active+' 生效</span></td><td>'+(m.draft?'v'+m.draft.n+' · '+(m.draft.test?.scenario==='pass'?'待启用':'草案'):'—')+'</td><td><button class="link" data-open="'+id+'">查看与管理</button></td></tr>';}).join('');
+ if(all)rows+=readonly.map(([n,t],i)=>'<tr><td>'+n+'</td><td>'+t+'</td><td>内置示例</td><td>只读</td><td><button class="link" data-read="'+i+'">查看用途</button></td></tr>').join('');
+ get('workspace').innerHTML='<div class="card pad"><div class="space"><h2>提示词目录</h2>'+linkButton('all',all?'收起只读模板':'查看全部模板（10）')+'</div><table class="catalog"><thead><tr><th>模板</th><th>使用范围</th><th>当前版本</th><th>修改进度</th><th>操作</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+}
+function draftEditor(m,d){
+ if(!d)return '<label class="field">当前生效正文 · v'+m.active+'</label><p class="prose source">'+escapeHtml(activeVersion(m).text)+'</p>'+btn('createDraft','从当前版本创建草案',true);
+ return '<label class="field" for="draftText">草案正文 · v'+d.n+'</label><textarea id="draftText" maxlength="6000">'+escapeHtml(d.text)+'</textarea><label class="field" for="draftNote">修改说明</label><input id="draftNote" style="width:100%" maxlength="200" value="'+escapeHtml(d.note)+'"><div class="actions">'+btn('saveDiff','保存草案并对比',true)+'</div>';
+}
+function diffParts(left,right){
+ const a=left.split('\n'),b=right.split('\n');
+ // Longest common subsequence aligns repeated or moved lines on the two sides.
+ const common=Array.from({length:a.length+1},()=>new Uint16Array(b.length+1));
+ for(let i=a.length-1;i>=0;i--)for(let j=b.length-1;j>=0;j--)common[i][j]=a[i]===b[j]?1+common[i+1][j+1]:Math.max(common[i+1][j],common[i][j+1]);
+ let i=0,j=0,l='',r='';
+ const line=(v,c='')=>'<p class="'+c+'">'+escapeHtml(v||'　')+'</p>';
+ while(i<a.length||j<b.length){
+  if(i<a.length&&j<b.length&&a[i]===b[j]){l+=line(a[i++]);r+=line(b[j++]);}
+  else if(i<a.length&&(j===b.length||common[i+1][j]>=common[i][j+1]))l+=line(a[i++],'del');
+  else r+=line(b[j++],'add');
+ }return [l,r];
+}
+function comparePanel(base,target){
+ const [l,r]=diffParts(base.text,target.text);
+ return '<div class="compare"><article><h3>基础版本 v'+base.n+'</h3><small>浅红标出删除或替换的原文</small>'+l+'</article><article><h3>对照版本 v'+target.n+'</h3><small>浅绿标出新增或改写的原文</small>'+r+'</article></div>';
+}
+const fixtures={pass:'修正成功',regress:'出现退步',missing:'结果缺失'};
+function caseResults(run,baseNumber){
+ return ids.map(id=>{
+  const conflict=anomalies.includes(id),wasPass=['50','64'].includes(id);
+  const initialResult=selected==='screen'?(wasPass?'放行':'跳过'):'未提报';
+  const expected=conflict?(selected==='screen'?'待核实并放行':'提报矛盾'):initialResult;
+  const original=baseNumber===1?initialResult:expected;
+  let actual=expected;
+  if(id==='64'&&run==='regress')actual=selected==='screen'?'跳过':'错误提报';
+  if(id==='47'&&run==='missing')actual='结果缺失';
+  return {id,original,expected,actual,change:actual==='结果缺失'?'缺失':actual!==expected?'退步':original===actual?'保持':'修正'};
+ });
+}
+function resultBlock(test,baseNumber){
+ const rows=caseResults(test.scenario,baseNumber),count=label=>rows.filter(r=>r.change===label).length;
+ return '<div class="results '+(test.scenario!=='pass'?'warn':'')+'"><strong>模拟对照：'+count('修正')+' 份修正 · '+count('保持')+' 份保持 · '+count('退步')+' 份退步 · '+count('缺失')+' 份缺失</strong><p>'+ (test.scenario==='pass'?'20 份均符合示例期望。':'请检查逐份差异，再调整草案或重新复测。')+'</p></div><details class="block"><summary>查看 20 份逐项对照</summary><table class="reviewtable"><thead><tr><th>编号</th><th>基础版</th><th>期望</th><th>草案</th><th>变化</th></tr></thead><tbody>'+rows.map(r=>'<tr><th>'+r.id+'</th><td>'+r.original+'</td><td>'+r.expected+'</td><td>'+r.actual+'</td><td>'+r.change+'</td></tr>').join('')+'</tbody></table></details>';
+}
+function testPanel(d){
+ if(!d)return '<p>请先创建需要验证的草案。</p>'+btn('createDraft','创建草案',true);
+ return '<h3>固定样例 · 20 份</h3><p class="muted">3 份年限矛盾、15 份常规跳过、2 份常规放行。选择一种预设结果体验发布条件。</p><label for="scenario" class="field">模拟复测场景</label><div class="toolbar"><select id="scenario">'+Object.entries(fixtures).map(([k,v])=>'<option value="'+k+'" '+(k===scenario?'selected':'')+'>'+v+'</option>').join('')+'</select>'+btn('run','运行模拟复测',true)+'</div>'+(d.test?'<p class="history">上次运行 · '+fixtures[d.test.scenario]+' · '+escapeHtml(d.test.at)+'</p>'+resultBlock(d.test,d.base):'')+'<div class="actions">'+btn('publish','启用 v'+d.n,true,d.test?.scenario!=='pass')+'</div>';
+}
+function historyPanel(m){
+ return '<h3>版本记录</h3><table class="catalog"><thead><tr><th>版本</th><th>修改说明</th><th>状态</th><th>操作</th></tr></thead><tbody>'+m.versions.slice().reverse().map(v=>'<tr><th>v'+v.n+'</th><td>'+escapeHtml(v.note)+'</td><td>'+(v.n===m.active?'当前生效':'历史版本')+'</td><td><button class="link" data-version="'+v.n+'">查看正文</button> '+(v.base?'<button class="link" data-diff="'+v.n+'">查看差异</button> ':'')+(v.n!==m.active?'<button class="link" data-rollback="'+v.n+'">切换到此版</button>':'')+'</td></tr>').join('')+'</tbody></table><h3 class="block">生效记录</h3><ul class="timeline">'+(m.events.length?m.events.slice().reverse().map(e=>'<li>'+escapeHtml(e)+'</li>').join(''):'<li>v1 · 演示初始版本</li>')+'</ul>';
+}
+function renderDetail(){
+ const m=selectedModel(),d=m.draft;
+ const panels={edit:'草案编辑',diff:'版本对比',test:'复测与启用',history:'版本历史'};
+ let panel='';
+ if(step==='edit')panel=draftEditor(m,d);
+ if(step==='diff')panel=d?comparePanel(m.versions.find(v=>v.n===d.base),d)+'<div class="actions">'+btn('toTest','下一步：模拟复测',true)+'</div>':'<p>暂无草案，可在版本历史查看已发布差异。</p>';
+ if(step==='test')panel=testPanel(d);
+ if(step==='history')panel=historyPanel(m);
+ get('workspace').innerHTML='<div class="columns"><article class="card pad">'+linkButton('catalog','‹ 提示词目录')+'<div class="space block"><h2>'+defs[selected].name+'</h2><span class="tag">v'+m.active+' 生效</span></div><p class="muted">'+defs[selected].scope+'</p><div class="steps">'+Object.entries(panels).map(([k,v])=>'<button data-step="'+k+'" aria-pressed="'+(step===k)+'">'+v+'</button>').join('')+'</div>'+panel+'</article><section class="card side"><h3>版本信息</h3><dl><div><dt>本批历史</dt><dd>v1</dd></div><div><dt>新批次使用</dt><dd>v'+m.active+'</dd></div><div><dt>当前草案</dt><dd>'+(d?'v'+d.n:'—')+'</dd></div></dl>'+(selected==='screen'?'<strong>关联问题</strong><p>工作年限前后矛盾 · 04、40、47 号</p>'+linkButton('issue','回到 47 号问题卡'):'<strong>复核模型</strong><p>'+modelName(data.settings)+'</p>'+linkButton('settings','查看复核设置'))+'</section></div>';
+}
+function modelName(s){return s.mode==='same'?'沿用分析模型':s.model==='review-standard'?'标准复核模型（示例）':'深度复核模型（示例）';}
+function renderSettings(){
+ const s=settingInput||={...data.settings};
+ const option=(value,text,current)=>'<option value="'+value+'" '+(String(current)===String(value)?'selected':'')+'>'+text+'</option>';
+ get('workspace').innerHTML='<div class="columns"><section class="card pad"><h2>AI 复核</h2><p class="muted">选择处理复核队列的模型，以及每批允许的抽查范围。</p><label class="field" for="mode">模型配置</label><select id="mode">'+option('same','沿用分析模型',s.mode)+option('independent','单独配置复核模型',s.mode)+'</select>'+(s.mode==='independent'?'<label class="field" for="reviewModel">复核模型</label><select id="reviewModel">'+option('review-standard','标准复核模型（示例）',s.model)+option('review-deep','深度复核模型（示例）',s.model)+'</select>':'')+'<label class="field" for="scope">触发条件</label><select id="scope">'+['疑点及常规抽查','仅复核疑点'].map(v=>option(v,v,s.scope)).join('')+'</select><div class="settingsgrid block"><label>常规抽查数 / 批<input id="sample" type="number" min="0" max="20" step="1" value="'+Number(s.sample)+'" '+(s.scope==='仅复核疑点'?'disabled':'')+'></label><label>用量上限 / 批（Token）<input id="budget" type="number" min="1" max="1000000" step="1" value="'+Number(s.budget)+'"></label></div><div class="actions">'+btn('saveSettings','保存设置',true)+btn('connect','模拟连接测试')+btn('tryReview','用 47 号试审')+'</div><p class="history" role="status">'+escapeHtml(connection)+'</p></section><section class="card side"><h3>已保存配置</h3><p>'+modelName(data.settings)+'</p><p>'+data.settings.scope+' · '+Number(data.settings.budget).toLocaleString()+' Token / 批</p><hr><strong>AI 复核提示词 · v'+data.models.review.active+'</strong><p>此版本供新批次复核使用。</p>'+linkButton('reviewTemplate','查看复核提示词')+'</section></div>';
+}
+function validDraft(){
+ const d=selectedModel().draft;
+ if(!d?.text.trim()||!d.note.trim()){setStatus('请补全草案正文和修改说明。');return false;}
+ if(d.text.trim()===selectedModel().versions.find(v=>v.n===d.base).text.trim()){setStatus('当前草案与基础版本相同，请先修改正文。');return false;}
+ return true;
+}
+function confirmVersion(n,rollback){
+ const m=selectedModel();
+ if(!rollback&&(!validDraft()||m.draft?.test?.scenario!=='pass'))return;
+ showDialog(rollback?'确认切换生效版本':'确认启用草案','<p>将「'+defs[selected].name+'」从 v'+m.active+' 切换到 <strong>v'+n+'</strong>。此设置用于'+defs[selected].scope+'；本批 20 份历史仍显示 v1。</p>'+(rollback&&m.draft?'<p class="warntext">切换版本会舍弃基于当前版本的未发布草案。</p>':'')+'<div class="actions"><button class="btn primary" id="commitVersion">确认'+(rollback?'切换':'启用')+'</button><button class="btn" id="cancelVersion">取消</button></div>');
+ get('cancelVersion').onclick=()=>get('reader').close();
+ get('commitVersion').onclick=()=>{
+  const old=m.active;if(!rollback)m.versions.push({...m.draft,at:time()});
+  m.active=n;m.draft=null;m.events.push(time()+' · v'+old+' → v'+n+(rollback?' · 切换历史版本':' · 复测后启用'));
+  syncIssue();get('reader').close();step='history';renderDetail();setStatus('新批次将使用 v'+n+'。');
+ };
+}
+function openIssue(){view=state==='open'?'pending':'processed';shell('issues');}
+get('flynav').onclick=()=>shell('overview');get('issuesNav').onclick=openIssue;
+get('overviewNav').onclick=()=>shell('overview');get('experienceNav').onclick=()=>shell('experience');
+get('fromCaseToExperience').onclick=()=>shell('experience');
+get('promptsNav').onclick=()=>{detail=false;shell('prompts');};
+get('setnav').onclick=()=>{settingInput={...data.settings};connection='';shell('settings');};
+get('workspace').oninput=e=>{
+ if(['draftText','draftNote'].includes(e.target.id)){
+  const d=selectedModel().draft;d[e.target.id==='draftText'?'text':'note']=e.target.value;
+  d.test=null;syncIssue();setStatus('草案已暂存，需按当前内容重新复测。');
+ }else if(e.target.id==='sample'||e.target.id==='budget')settingInput[e.target.id]=e.target.value;
+};
+get('workspace').onchange=e=>{
+ if(e.target.id==='scenario'){scenario=e.target.value;return;}
+ const field={mode:'mode',reviewModel:'model',scope:'scope'}[e.target.id];
+ if(field){settingInput[field]=e.target.value;connection='';renderSettings();}
+};
+get('workspace').onclick=e=>{
+ const el=e.target.closest('button');if(!el)return;
+ const a=el.dataset,m=selectedModel();
+ if(a.open){openTemplate(a.open);return;}
+ if(a.read!==undefined){const [n,t]=readonly[Number(a.read)];showDialog(n,'<p>'+t+'</p><p class="history">本模板在当前预览中只读。</p>');return;}
+ if(a.step){step=a.step;renderDetail();setStatus();return;}
+ if(a.version){const v=m.versions.find(v=>v.n===Number(a.version));showDialog('v'+v.n+' · 已发布正文','<p class="prose">'+escapeHtml(v.text)+'</p><p class="history">'+escapeHtml(v.at)+' · '+escapeHtml(v.note)+'</p>'+(v.test?resultBlock(v.test,v.base):''));return;}
+ if(a.diff){const v=m.versions.find(v=>v.n===Number(a.diff));showDialog('已发布版本对比',comparePanel(m.versions.find(b=>b.n===v.base),v));return;}
+ if(a.rollback){confirmVersion(Number(a.rollback),true);return;}
+ switch(a.do){
+  case 'all': all=!all;catalog();break;
+  case 'catalog':detail=false;catalog();setStatus();break;
+  case 'createDraft':createDraft(m,selected==='screen'&&state==='accepted');step='edit';save();renderDetail();break;
+  case 'saveDiff':if(validDraft()){step='diff';save();renderDetail();setStatus('已保存草案，生效版本仍为 v'+m.active+'。');}break;
+  case 'toTest':step='test';renderDetail();setStatus();break;
+  case 'run':if(validDraft()){m.draft.test={scenario,at:time()};syncIssue();renderDetail();setStatus('已记录当前草案的模拟复测结果。');}break;
+  case 'publish':confirmVersion(m.draft.n,false);break;
+  case 'issue':openIssue();break;
+  case 'settings':get('setnav').click();break;
+  case 'reviewTemplate':openTemplate('review');break;
+  case 'connect':connection='模拟测试通过 · '+modelName(settingInput);renderSettings();break;
+  case 'tryReview':showDialog('47 号 · 模拟试审','<p>'+modelName(settingInput)+' · AI 复核 v'+data.models.review.active+'</p><article class="excerpt">'+pair(records[2])+'</article><p><b>建议纠正：</b>年限自述和任职日期不一致。建议继续分析并核实总年限。</p>');break;
+  case 'saveSettings':if(!get('budget').reportValidity()||!get('sample').reportValidity()||!Number(settingInput.budget)){setStatus('请检查每批用量和抽查数。');break;}
+   data.settings={...settingInput,sample:Number(settingInput.sample),budget:Number(settingInput.budget)};save();renderSettings();setStatus('已保存复核设置，供演示中的新批次使用。');break;
+ }
+};
+get('reset').onclick=()=>{
+ showDialog('重置演示','<p>将清除本预览中的经验、实验、草案和模型选择，恢复演示初始状态。</p><div class="actions">'+btn('resetAll','确认重置',true)+btn('cancelReset','取消')+'</div>');
+ get('dialogbody').querySelector('[data-do=cancelReset]').onclick=()=>get('reader').close();
+ get('dialogbody').querySelector('[data-do=resetAll]').onclick=()=>{data=initial();state='open';view='pending';selected='screen';detail=false;all=false;settingInput=null;connection='';initLibrary();save();get('reader').close();shell('overview');setStatus('演示已重置。');};
+};
+// Overview and experience library are part of the offline demonstration.
+const refOverview='https://help.aliyun.com/zh/agentloop/use-cases/i-overview-a-closed-loop-that-allows-agent-to-continuously-tune';
+const refExperience='https://www.alibabacloud.com/help/zh/agentloop/latest/v-experience-base-automatic-mining-of-experience-assets-ablation-experiments-to-verify-real-returns';
+const stages=[
+ ['接入','20 份模拟 Word 简历','同一批原件与「至少五年工作经验」岗位快照关联。每份原件均保留独立编号。'],
+ ['观测','47 号初筛轨迹','初筛 v1 读取「1年工作经验」，留下原决定「跳过」。展开工作经历可对照 2023年09月－2026年09月。'],
+ ['审计','核对引文范围','检查用于复核的摘录是否包含无关联系方式。20 份样例的既有核查中，18 条跳过理由里有 12 条同时引用了电话、邮箱；此页只显示已精简的摘录。'],
+ ['数据集','20 份固定样例','04、40、47 号的自述与任职日期冲突；另有 15 份有依据跳过、2 份合理放行，用于检查改动带来的退步。'],
+ ['评估','决定与证据分别判断','对 47 号，期望是继续分析并核实年限。还要看理由能否同时指出两处原文。该期望用于本演示的固定样例。'],
+ ['实验','两种对照方式','验证提示词时比较两个版本。验证单条经验时，固定提示词、模型和样例，仅切换是否加入该条经验。'],
+ ['经验库','让方法用于相似任务','从重复轨迹中提炼候选经验；对照验证、启用后，只有符合适用条件的下一次任务才会召回。']
+];
+const methods={
+ years:{title:'工作年限冲突时，先核对两处原文',scope:'初筛 · 总工作年限核验',trigger:'岗位有明确年限门槛，且任职日期与自述总年限相矛盾。',instruction:'同时定位自述和任职区间，保留年限待核实标记，继续完整分析。',boundary:'只有单段经历短于自述时，可能还有未列出的经历；不要由此判为冲突。',source:'04、40、47 号 · 3 份冲突样例',n:20,off:17,on:20,quality:'分流符合期望',detail:'3 份冲突样例从「跳过」改为「待核实并放行」；其余 17 份保持原分流。'},
+ excerpt:{title:'引用年限时，只摘录必要片段',scope:'复核 · 原文引用',trigger:'支持判断的年限文字与电话或邮箱出现在同一行。',instruction:'截取能独立支持判断的最短连续原文，保留段落位置，省去无关联系方式。',boundary:'摘短后仍须表达完整含义；存在否定词或限定条件时一并保留。',source:'18 条跳过引文 · 12 条包含无关联系方式',n:18,off:6,on:18,quality:'引文无多余联系方式',detail:'模拟中 12 条引文缩短，6 条保持；逐条保留年限文字与定位。'}
+};
+const expNames={candidate:'待验证',tested:'已验证 · 待启用',active:'已启用',paused:'已停用'};
+let experienceView;
+function loopBtn(action,label,style='btn',value=''){
+ return '<button type="button" class="'+style+'" aria-label="'+escapeHtml(label)+'" data-loop="'+action+'" data-value="'+value+'">'+label+'</button>';
+}
+function overview(){
+ const pending=state==='open';
+ get('workspace').innerHTML='<section class="card pad simplewrap"><h2>本批简历</h2><p class="intro">20 份简历中，有 3 份出现同一种年限矛盾。</p><div class="advice"><strong>'+(pending?'有 1 个问题等你确认':'年限矛盾已处理')+'</strong><p>47 号写了 1 年工作经验，但一段任职日期就跨了约 3 年。</p></div><div class="actions">'+loopBtn('issues',pending?'看看这个问题':'查看处理结果','btn primary')+loopBtn('library','打开经验库','btn')+'</div><details class="simple-flow"><summary>查看完整流程</summary><div class="track">'+stages.map(([n],i)=>loopBtn('stage',n,'stage',i)).join('')+'</div><p class="foot">流程参考 <a href="'+refOverview+'" target="_blank" rel="noopener">阿里云 AgentLoop</a></p></details></section>';
+}
+function stageDetail(i){
+ const [name,title,desc]=stages[i];
+ if(i===6){shell('experience');return;}
+ const actions=['',loopBtn('issues','查看 47 号问题卡'),loopBtn('library','查看引文经验'),loopBtn('samples','展开样例编号'),loopBtn('issues','进入问题复核'),loopBtn('promptList','提示词版本实验')+' '+loopBtn('library','经验开关对照')];
+ const sampleBody=i===1?'<div class="source">'+pair(records[2])+'</div>':'';
+ showDialog(name+' · '+title,'<div class="stage-detail"><p>'+desc+'</p>'+sampleBody+'<div class="actions">'+actions[i]+'</div></div>');
+}
+// Experience management views and actions follow below.
+function slideAction(e){
+ const el=e.target.closest('button[data-loop]');if(!el)return;
+ const act=el.dataset.loop,id=el.dataset.value;
+ if(get('reader').open)get('reader').close();
+ if(act==='stage'){stageDetail(Number(id));return;}
+ if(act==='issues'){openIssue();return;}
+ if(act==='samples'){showDialog('数据集 · 样例编号','<p><b>矛盾待核实</b>　04、40、47</p><p><b>常规放行</b>　50、64</p><p><b>常规跳过</b>　'+ids.filter(i=>!anomalies.includes(i)&&!['50','64'].includes(i)).join('、')+'</p>');return;}
+ if(act==='promptList'){detail=false;shell('prompts');return;}
+ if(act==='library'){shell('experience');return;}
+ manageAction(act,id);
+}
+get('workspace').addEventListener('click',slideAction);
+get('dialogbody').addEventListener('click',slideAction);
+const demoJob='五年经验验收岗', otherJob='通用技能测试岗';
+const fixtureSets={
+ years:[
+  {id:'47',years:1,months:36,quote:'自述 1 年；2023年09月－2026年09月。',want:true,why:'仅一段任职已明显长于自述，需要核实。'},
+  {id:'64',years:5,months:36,quote:'自述 5 年；2023年09月－2026年09月。',want:false,why:'一段较短的履历不足以否定总年限。'},
+  {id:'技能',quote:'本项只核验 Python 项目经历。',want:false,why:'本项核验与年限无关。'}
+ ],
+ excerpt:[
+  {id:'04',hasContact:true,quote:'同一行包含“2年工作经验”和已隐去的联系方式。',want:true,why:'原文引入了无关字段，适合精简。'},
+  {id:'47',hasContact:false,quote:'引文只有“1年工作经验”。',want:false,why:'引文中没有无关联系方式。'}
+ ]
+};
+const jobList=['全部岗位',demoJob,otherJob], stagesList=['初筛','证据复核','报告分析'];
+const libEsc=escapeHtml;
+function libOptions(values,choice){return values.map(s=>'<option '+(s===choice?'selected':'')+'>'+libEsc(s)+'</option>').join('');}
+function mkRecord(kind,active=false,title=methods[kind].title,source='轨迹挖掘'){
+ const m=methods[kind],v={n:1,title,stage:kind==='years'?'初筛':'证据复核',job:demoJob,trigger:m.trigger,method:m.instruction,boundary:m.boundary,rule:'按触发条件',note:'初始版本',by:'演示维护者',at:time(),check:null};
+ return {kind,source,state:active?'active':'candidate',active:active?1:0,versions:active?[v]:[],draft:active?null:v,events:[],calls:[]};
+}
+function initLibrary(){
+ data.libraryConfig??={name:'简历分析经验库',mine:'初筛与证据复核轨迹',stages:[...stagesList],job:'全部岗位',seq:0};
+ for(const [id,old] of Object.entries(data.experiences)){
+  if(old.versions||!methods[id])continue;
+  const x=mkRecord(id,id==='years'||old.state==='active'||old.state==='paused');
+  if(id==='years'&&!['active','paused'].includes(old.state))x.draft={...x.versions[0],n:2,note:'从旧预览保留的候选经验',check:null};
+  if(old.state==='paused')x.state='paused';
+  if(old.checked&&x.draft&&!x.active){x.draft.check=validateRule(x.kind,x.draft);x.state='tested';}
+  data.experiences[id]=x;
+ }
+ if(!data.experiences.years)data.experiences.years=mkRecord('years',true,methods.years.title,'预置演示 · 04、40、47 号');
+ experienceView={query:'',stage:'全部环节',job:'不限岗位',status:'全部状态',id:'years',tab:'内容与来源'};
+}
+function released(x){return x.versions.find(v=>v.n===x.active);}
+function visibleVersion(x){return released(x)||x.draft;}
+function libMatch(kind,v,c){
+ if(v.rule==='从不调用')return false;
+ if(v.rule==='扩大到相近情境')return c.id!=='技能';
+ return kind==='years'?Number.isFinite(c.years)&&c.months>=12*(c.years+1):c.hasContact===true;
+}
+function validateRule(kind,v){
+ const rows=fixtureSets[kind].map(c=>({...c,hit:libMatch(kind,v,c)}));
+ return {at:time(),rows,pass:rows.every(c=>c.want===c.hit)};
+}
+function library(){
+ const f=experienceView,c=data.libraryConfig;
+ if(f.screen==='proof'&&data.experiences[f.id]?.draft){proofView();return;}
+ if(f.screen==='detail'&&data.experiences[f.id]){
+  get('workspace').innerHTML='<div class="simplewrap">'+loopBtn('backList','‹ 返回经验列表','link')+'<section id="libDetail" class="card libdetail block"></section></div>';libraryDetail();return;
+ }
+ f.screen='list';
+ const filters=[['stage','业务环节',['全部环节',...stagesList]],['job','适用岗位',['不限岗位',...jobList]],['status','状态',['全部状态','已启用','有草案','待启用','已停用']]];
+ const filtered=filters.some(([k,,items])=>f[k]!==items[0]);
+ get('workspace').innerHTML='<section class="card pad simplewrap"><div class="space"><h2>'+libEsc(c.name)+'</h2><details class="quietmenu"><summary>管理</summary><div>'+loopBtn('createEntry','新建经验','link')+loopBtn('mine','从本批提取经验','link')+loopBtn('libSettings','库设置','link')+'</div></details></div><p class="intro">把遇到过的问题，记成下次能用的处理办法。</p><input class="simple-search" id="libQuery" type="search" aria-label="搜索经验" placeholder="找一条经验，例如：年限" value="'+libEsc(f.query)+'"><details class="advbox" '+(filtered?'open':'')+'><summary>'+(filtered?'筛选条件已开启':'筛选条件')+'</summary><div class="libtools">'+filters.map(([k,label,items])=>'<label>'+label+'<select data-lib-filter="'+k+'">'+libOptions(items,f[k])+'</select></label>').join('')+'</div></details><section id="libList" aria-label="经验列表"></section></section>';
+ libraryRows();
+}
+function libraryRows(){
+ const f=experienceView,entries=Object.entries(data.experiences).filter(([,x])=>{
+  const v=visibleVersion(x);if(!v)return false;
+  const words=[v.title,v.method,v.trigger,x.source,x.draft?.title].join(' ').toLowerCase();
+  return words.includes(f.query.trim().toLowerCase())&&(f.stage==='全部环节'||f.stage===v.stage)&&(f.job==='不限岗位'||f.job===v.job||v.job==='全部岗位')&&
+   (f.status==='全部状态'||(f.status==='已启用'&&x.state==='active')||(f.status==='有草案'&&x.draft)||(f.status==='待启用'&&x.draft?.check?.pass)||(f.status==='已停用'&&x.state==='paused'));
+ });
+ get('libList').innerHTML=entries.map(([id,x])=>{
+  const v=visibleVersion(x),primary=x.draft?.check?.pass?'查看例子并启用':x.draft?'继续修改':'修改方法';
+  return '<article class="simpleitem"><div class="space"><h3>'+libEsc(v.title)+'</h3><small>'+ (x.state==='active'?'使用中':x.state==='paused'?'已停用':'未启用')+'</small></div><p><b>什么时候用：</b>'+libEsc(v.trigger)+'</p><p><b>怎么办：</b>'+libEsc(v.method)+'</p><div class="toolbar">'+loopBtn('easyEdit',primary,'btn primary',id)+'<details class="quietmenu"><summary>更多</summary><div>'+loopBtn('entrySource','看原文','link',id)+loopBtn('entryCalls','查看使用记录','link',id)+loopBtn('entryHistory','版本与回退','link',id)+loopBtn('entryDetails','完整详情','link',id)+'</div></details></div></article>';
+ }).join('')||'<p class="intro">没有找到这条经验。换个关键词，或清除筛选条件。</p>';
+}
+function proofView(){
+ const x=data.experiences[experienceView.id],d=x.draft,rows=d.check?.rows||[],passed=d.check?.pass;
+ const cards=rows.slice(0,2).map(c=>{
+  const good=c.want===c.hit;
+  return '<article class="'+(good?'':'bad')+'"><small>'+libEsc(c.id)+' 号简历</small><p>'+libEsc(c.quote)+'</p><strong class="'+(good?'checkok':'checkbad')+'">'+(c.hit?'会用这条经验':'不会用这条经验')+(good?' ✓':' · 需要调整')+'</strong><small>'+libEsc(c.why)+'</small></article>';
+ }).join('');
+ get('workspace').innerHTML='<section class="card pad simplewrap">'+loopBtn('backList','‹ 返回经验列表','link')+'<h2 class="block">看看新办法用得对不对</h2><p class="muted">'+libEsc(d.title)+'</p><div class="advice block"><strong>你改后的办法</strong><p class="ruletext">'+libEsc(d.method)+'</p></div><div class="casepair">'+cards+'</div><p>'+(passed?'这两个例子都符合预期。启用后，下一批简历会使用新办法。':'有例子用错了。请修改适用条件，再看一次结果。')+'</p><div class="actions">'+(passed?loopBtn('easyPublish','确认启用新办法','btn primary'):'')+loopBtn('editEntry',passed?'再改一下':'调整适用条件',passed?'btn':'btn primary')+'</div><p class="foot">本地模拟 · '+(x.active?'当前版本 v'+x.active:'尚未启用')+' · 新办法 v'+d.n+'</p></section>';
+}
+function summary(x){return (x.active?'v'+x.active+(x.state==='active'?' 生效':' 已停用'):'尚未启用')+(x.draft?'　·　v'+x.draft.n+(x.draft.check?.pass?' 待启用':' 草案'):'');}
+function libraryDetail(){
+ const f=experienceView,x=data.experiences[f.id],v=visibleVersion(x);
+ const tabs=['内容与来源','版本与验证','调用记录'];
+ let body;
+ if(f.tab===tabs[0]){
+  body='<div class="method" style="padding:0"><dl>'+[['触发情境',v.trigger],['处理方法',v.method],['适用例外',v.boundary],['经验来源',x.source]].map(([k,s])=>'<dt>'+k+'</dt><dd class="ruletext">'+libEsc(s)+'</dd>').join('')+'</dl></div><div class="toolbar">'+loopBtn('editEntry',x.draft?'编辑草案':'从 v'+x.active+' 创建草案','btn primary')+loopBtn('source','来源与验证样例','link')+(x.active?loopBtn('promote','转为提示词草案','link'):'')+'</div>';
+  if(methods[f.id])body+='<p class="block">'+loopBtn('ablation','查看有无经验的模拟对照','link')+'</p>';
+ }else if(f.tab===tabs[1]){
+  const d=x.draft;
+  body=d?'<div class="source"><div class="space"><b>v'+d.n+' 草案</b>'+loopBtn('editEntry','编辑草案','link')+'</div><p class="libmeta">'+libEsc(d.note)+'</p><p class="ruletext">'+libEsc(d.method)+'</p>'+loopBtn('testEntry','验证该用与不该用','btn primary')+(d.check?testTable(d.check):'')+(d.check?.pass?loopBtn('publishEntry','启用 v'+d.n,'btn primary'):'')+'</div>':loopBtn('editEntry','从当前版创建草案','btn');
+  body+='<h3 class="block">历史版本</h3>'+x.versions.slice().reverse().map(v=>'<div class="liblog"><div class="space"><b>v'+v.n+' '+(x.active===v.n?(x.state==='paused'?'已停用':'生效中'):'历史版')+'</b><span>'+loopBtn('seeVersion','查看版本','link',v.n)+' '+(x.active!==v.n?loopBtn('rollback','回退到 v'+v.n,'link',v.n):'')+'</span></div><small>'+libEsc(v.at+' · '+v.by+' · '+v.note)+'</small></div>').join('');
+  if(x.active)body+='<div class="actions">'+loopBtn('toggleEntry',x.state==='paused'?'恢复当前版':'停用当前版','link')+'</div>';
+  if(x.events.length)body+='<details class="block"><summary>操作记录（'+x.events.length+'）</summary>'+x.events.slice().reverse().map(t=>'<p class="liblog">'+libEsc(t)+'</p>').join('')+'</details>';
+ }else{
+  body='<div class="space"><h3>模拟下一批调用</h3>'+loopBtn('callBatch','运行模拟批次','btn primary')+'</div><label class="field" for="callJob">本次岗位</label><select id="callJob">'+libOptions([demoJob,otherJob],f.callJob||demoJob)+'</select><p class="libmeta">一条记录对应一次匹配判断。未命中时不会注入经验。</p>'+(!x.calls.length?'<p class="source muted">尚无调用记录。运行模拟批次后查看命中与未命中的原因。</p>':x.calls.slice().reverse().map(r=>'<details class="liblog"><summary>'+libEsc(r.batch+' · '+r.caseId+' · '+(r.hit?'已命中':'未命中')+' · '+(r.version?'v'+r.version:'无生效版'))+'</summary><p>'+libEsc(r.job+' · '+r.at)+'</p><p>'+libEsc(r.why)+'</p>'+(r.hit?'<p>当时提供的方法：'+libEsc(r.text)+'</p>':'')+'</details>').join(''));
+ }
+ get('libDetail').innerHTML='<small>'+libEsc(v.stage+' / '+v.job)+'</small><h2>'+libEsc(v.title)+'</h2><p class="libmeta">'+summary(x)+'</p><div class="steps">'+tabs.map(t=>'<button data-loop="libTab" data-value="'+t+'" aria-pressed="'+(f.tab===t)+'">'+t+'</button>').join('')+'</div>'+body;
+}
+function testTable(check){
+ return '<div class="source"><strong class="'+(check.pass?'checkok':'checkbad')+'">'+(check.pass?'模拟验证通过':'验证未通过')+'</strong><table class="reviewtable"><thead><tr><th>样例</th><th>期望</th><th>模拟结果</th></tr></thead><tbody>'+check.rows.map(c=>'<tr><th>'+c.id+'</th><td>'+(c.want?'该用':'不该用')+'</td><td>'+(c.hit?'调用':'不调用')+(c.want===c.hit?' ✓':' · 偏离预期')+'</td></tr>').join('')+'</tbody></table><details><summary>查看原文与判断依据</summary>'+check.rows.map(c=>'<p class="liblog"><b>'+c.id+'</b>　'+libEsc(c.quote)+'<br>'+libEsc(c.why)+'</p>').join('')+'</details></div>';
+}
+function expForm(existing,isNew){
+ const v=existing;
+ const input=(id,label,text)=>'<label class="field" for="'+id+'">'+label+'</label><input required maxlength="120" id="'+id+'" value="'+libEsc(text)+'">';
+ const area=(id,label,text)=>'<label class="field" for="'+id+'">'+label+'</label><textarea required maxlength="1500" id="'+id+'">'+libEsc(text)+'</textarea>';
+ const extra=input('entryTitle','经验名称',v.title)+'<div class="settingsgrid"><label>环节<select id="entryStage">'+libOptions(stagesList,v.stage)+'</select></label><label>适用岗位<select id="entryJob">'+libOptions(jobList,v.job)+'</select></label></div>'+area('entryTrigger','什么时候用',v.trigger)+area('entryBoundary','哪些情况例外',v.boundary)+'<label class="field" for="entryRule">模拟调用范围</label><select id="entryRule">'+libOptions(['按触发条件','扩大到相近情境','从不调用'],v.rule)+'</select>';
+ showDialog(isNew?'写一条新经验':'修改处理方法','<form id="entryForm" class="managerform">'+(isNew?'<label class="field" for="entryKind">用哪组例子检查</label><select id="entryKind"><option value="years">年限判断（47 / 64 号）</option><option value="excerpt">引文精简</option></select>':'<p class="muted">'+libEsc(v.title)+'</p>')+area('entryMethod','遇到这种情况怎么办？',v.method)+'<details class="advbox" '+(isNew||v.check?.pass===false?'open':'')+'><summary>适用条件与其他信息</summary>'+extra+'</details><div class="actions"><button class="btn primary" type="submit">保存并看例子</button></div></form>');
+ get('entryForm').onsubmit=e=>{
+  e.preventDefault();const fields={title:'entryTitle',trigger:'entryTrigger',method:'entryMethod',boundary:'entryBoundary',stage:'entryStage',job:'entryJob',rule:'entryRule'};
+  const values={};for(const [k,id] of Object.entries(fields)){values[k]=get(id).value.trim();if(!values[k]){get(id).focus();return;}}
+  const f=experienceView;let x;
+  if(isNew){f.id='manual-'+Date.now();x=mkRecord(get('entryKind').value,false,values.title,'手工创建');data.experiences[f.id]=x;Object.assign(f,{query:'',stage:'全部环节',job:'不限岗位',status:'全部状态'});}
+  else x=data.experiences[f.id];
+  x.draft={...v,...values,note:isNew?'新建经验':'修改处理办法或适用条件',by:'本地操作者',at:time()};x.draft.check=validateRule(x.kind,x.draft);x.events.push(time()+' · 保存并模拟检查 v'+v.n);
+  f.screen='proof';f.tab='版本与验证';get('reader').close();save();setStatus();library();document.querySelector('#workspace h2')?.scrollIntoView({block:'nearest'});
+ };
+}
+function confirmExp(title,description,callback){
+ showDialog(title,'<p>'+libEsc(description)+'</p><div class="actions"><button id="confirmExp" class="btn primary">确认</button><button id="cancelExp" class="btn">取消</button></div>');
+ get('cancelExp').onclick=()=>get('reader').close();get('confirmExp').onclick=()=>{get('reader').close();callback();save();library();};
+}
+function libSettings(){
+ const c=data.libraryConfig;
+ showDialog('库设置','<form id="libForm" class="managerform"><label class="field" for="libName">经验库名称</label><input id="libName" required maxlength="40" value="'+libEsc(c.name)+'"><label class="field" for="libMine">挖掘来源</label><select id="libMine">'+libOptions(['初筛与证据复核轨迹','仅初筛轨迹','仅证据复核轨迹'],c.mine)+'</select><label class="field" for="libJob">允许调用的岗位</label><select id="libJob">'+libOptions(jobList,c.job)+'</select><p class="field">允许调用的环节</p>'+stagesList.map(s=>'<label style="margin-right:12px"><input type="checkbox" name="libStages" value="'+s+'" '+(c.stages.includes(s)?'checked':'')+'> '+s+'</label>').join('')+'<div class="actions"><button class="btn primary">保存库设置</button></div></form>');
+ get('libForm').onsubmit=e=>{e.preventDefault();const name=get('libName').value.trim();if(!name){get('libName').focus();return;}Object.assign(c,{name,mine:get('libMine').value,job:get('libJob').value,stages:[...get('libForm').querySelectorAll(':checked[name=libStages]')].map(el=>el.value)});save();get('reader').close();library();setStatus('库设置已保存。');};
+}
+function manageAction(act,id){
+ const f=experienceView,c=data.libraryConfig;
+ if(act==='backList'){f.screen='list';setStatus();library();return;}
+ if(['easyEdit','entryCalls','entryHistory','entryDetails','entrySource'].includes(act)){
+  const entry=data.experiences[id];if(!entry)return;f.id=id;setStatus();
+  if(act==='entrySource'){manageAction('source',id);return;}
+  if(act==='easyEdit'){
+   if(entry.draft?.check?.pass){f.screen='proof';library();}else manageAction('editEntry',id);
+   return;
+  }
+  f.screen='detail';f.tab={entryCalls:'调用记录',entryHistory:'版本与验证',entryDetails:'内容与来源'}[act];library();return;
+ }
+ if(act==='libSettings'){libSettings();return;}
+ if(act==='libTab'){f.tab=id;libraryDetail();return;}
+ if(act==='createEntry'){expForm({...mkRecord('years').draft,title:'',method:'',trigger:'',boundary:'',note:''},true);return;}
+ if(act==='mine'){
+  let added=0;for(const k of Object.keys(methods)){
+   if((k==='years'&&c.mine==='仅证据复核轨迹')||(k==='excerpt'&&c.mine==='仅初筛轨迹')||data.experiences[k])continue;
+   data.experiences[k]=mkRecord(k);added++;
+  }save();library();setStatus(added?'已提炼 '+added+' 条新经验。':'相同来源已经入库，无新增条目。');return;
+ }
+ const x=data.experiences[f.id];if(!x)return;
+ const v=visibleVersion(x);
+ if(act==='ablation'&&methods[f.id]){
+  const m=methods[f.id];showDialog('固定基线 · 有无经验对照','<p>模拟比较历史提示词 v1 在同一批样例上是否加入初始经验。该预设对照独立于当前草案验证。</p><table class="reviewtable block"><thead><tr><th>对照条件</th><th>'+m.quality+'</th></tr></thead><tbody><tr><td>关闭经验</td><td>'+m.off+' / '+m.n+'</td></tr><tr><td>加入初始经验</td><td>'+m.on+' / '+m.n+'</td></tr></tbody></table><p class="libmeta">'+m.detail+'</p>');return;
+ }
+ if(act==='editEntry'){const draft=x.draft||{...v,n:Math.max(...x.versions.map(v=>v.n))+1,note:'',check:null};expForm(draft,false);return;}
+ if(act==='source'){showDialog('经验来源与验证样例','<p>'+libEsc(x.source)+'</p>'+(x.kind==='years'?records.map(r=>'<article class="excerpt"><h3>'+r.id+' 号 · 来源原文</h3>'+pair(r)+'</article>').join(''):'<p class="source">18 条引文中有 12 条同时引用了无关联系方式。</p>')+fixtureSets[x.kind].map(r=>'<p><b>'+r.id+' · '+(r.want?'该用':'不该用')+'</b>　'+r.why+'</p>').join(''));return;}
+ if(act==='testEntry'&&x.draft){x.draft.check=validateRule(x.kind,x.draft);x.events.push(time()+' · 验证 v'+x.draft.n+'：'+(x.draft.check.pass?'通过':'发现分歧'));save();library();return;}
+ if(['easyPublish','publishEntry'].includes(act)&&x.draft?.check?.pass){
+  const d=x.draft;const publish=()=>{x.versions.push({...d,at:time()});x.active=d.n;x.state='active';x.draft=null;x.events.push(time()+' · 本地操作者启用 v'+d.n);f.screen='list';setStatus('新办法已启用，下批生效。你可以在「更多」里查看使用记录或回退。');};
+  if(act==='easyPublish'){publish();save();library();}else confirmExp('启用 v'+d.n,'下一批会使用这版办法，之前的记录仍可查看。',publish);return;
+ }
+ if(act==='seeVersion'){const snap=x.versions.find(n=>n.n===Number(id));if(snap)showDialog('经验快照 · v'+snap.n,'<h3>'+libEsc(snap.title)+'</h3>'+[snap.job,snap.trigger,snap.method,snap.boundary,snap.note].map(t=>'<p class="source ruletext">'+libEsc(t)+'</p>').join('')+(snap.check?testTable(snap.check):''));return;}
+ if(act==='rollback'){const target=x.versions.find(n=>n.n===Number(id));if(!target)return;
+  confirmExp('回退生效版本','将新批次使用的经验切换为 v'+target.n+'。'+(x.draft?'现有草案会保留，原验证结果失效。':''),()=>{x.active=target.n;x.state='active';if(x.draft)x.draft.check=null;x.events.push(time()+' · 本地操作者回退到 v'+target.n);});return;}
+ if(act==='toggleEntry'){x.state=x.state==='active'?'paused':'active';x.events.push(time()+' · '+(x.state==='active'?'恢复':'停用')+' v'+x.active);save();library();return;}
+ if(act==='callBatch'){
+  const job=get('callJob').value;f.callJob=job;const batch='模拟批次 '+String(++c.seq).padStart(3,'0'),active=released(x);
+  for(const sample of fixtureSets[x.kind]){
+   let why=sample.why,hit=false;
+   if(!active||x.state!=='active')why='经验没有启用。';
+   else if(!c.stages.includes(active.stage)||(c.job!=='全部岗位'&&c.job!==job)||(active.job!=='全部岗位'&&active.job!==job))why='岗位或环节超出经验与库的调用范围。';
+   else hit=libMatch(x.kind,active,sample);
+   x.calls.push({batch,caseId:sample.id,job,version:x.state==='active'?x.active:0,at:time(),hit,why,text:hit?active.method:''});
+  }save();library();setStatus(batch+' 已记录。');return;
+ }
+ if(act==='promote'&&x.active){
+  selected=x.kind==='years'?'screen':'review';const m=selectedModel();createDraft(m,false);
+  const marker='经验：'+v.title+' v'+v.n;
+  if(!m.draft.text.includes(marker)){m.draft.text+='\n'+marker+'\n'+v.method+'\n适用边界：'+v.boundary;m.draft.test=null;syncIssue();}save();openTemplate(selected);return;
+ }
+}
+get('workspace').addEventListener('input',e=>{if(e.target.id==='libQuery'){experienceView.query=e.target.value;libraryRows();}});
+get('workspace').addEventListener('change',e=>{const key=e.target.dataset.libFilter;if(key){experienceView[key]=e.target.value;libraryRows();}if(e.target.id==='callJob')experienceView.callJob=e.target.value;});
+initLibrary();
+shell(location.hash==='#experience'?'experience':'overview');
+</script></body></html>

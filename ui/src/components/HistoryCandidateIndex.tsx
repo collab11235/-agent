@@ -3,8 +3,8 @@ import { isAxiosError } from 'axios'
 import { Loader2 } from 'lucide-react'
 import { deleteHistoryCandidate, downloadCrossBatchReports, getHistoryBatch, getHistoryReportUrl, retryHistoryCandidate, updateCandidateFollowUp } from '../api/client'
 import type { ArchiveFormat, BatchDetail, BatchSummary, FollowUpStatus, HistoryCandidate, OutcomeStatus } from '../types'
-import { followUpLabels, HistoryCandidateTable, HistoryScoringRule } from './HistoryCandidateTable'
-const bands = { high: '优秀分档', medium: '备选', low: '岗位不匹配', unscored: '分析失败或跳过' }
+import { processingLabel, followUpLabels, HistoryCandidateTable, HistoryScoringRule } from './HistoryCandidateTable'
+const bands = { high: '优秀分档', medium: '备选', low: '岗位不匹配', unscored: '未评分' }
 type Band = keyof typeof bands
 const outcomeBand = (status: OutcomeStatus): Band => ({
   advance: 'high', priority_review: 'high', backup: 'medium', filtered: 'low', other: 'unscored',
@@ -68,7 +68,11 @@ export function HistoryCandidateIndex({ entries, jobNames, job, onJobChange, bat
     `${row.name || ''} ${row.file_name} ${row.batch_title}`.toLowerCase().includes(keyword))
     .sort((a, b) => (b.outcome.current_score ?? -1) - (a.outcome.current_score ?? -1))
   const fileCount = (row: HistoryCandidate) =>
-    formats.filter(format => format === 'pdf' ? row.has_original_pdf : row.has_report).length
+    formats.filter(format => {
+      if (format === 'original_docx') return row.has_original_docx
+      if (format === 'pdf') return row.has_original_pdf
+      return row.has_report
+    }).length
   const exportable = rows.filter(row => fileCount(row) > 0)
   const selected = exportable.filter(row => selection.includes(keyOf(row)))
   const allSelected = exportable.length > 0 && exportable.length === selected.length
@@ -226,10 +230,10 @@ export function HistoryCandidateIndex({ entries, jobNames, job, onJobChange, bat
         <ul className="text-sm">{configuration.configuration.scoring_schema?.dimensions.map(row => <li key={row.name}>{row.label} · {row.max_points} 分</li>)}</ul>
       </div>}
     </div>}
-    {rows.some(row => row.has_report || row.has_original_pdf) && <div className="flex flex-wrap items-center gap-4 text-sm">
+    {rows.some(row => row.has_report || row.has_original_pdf || row.has_original_docx) && <div className="flex flex-wrap items-center gap-4 text-sm">
       <label className="flex items-center gap-2"><input type="checkbox" checked={allSelected} disabled={busy || !exportable.length}
         onChange={e => setSelection(e.target.checked ? exportable.map(keyOf) : [])} />全选可下载的候选人</label>
-      {([['HTML','html'],['Word','docx'],['原始简历 PDF','pdf']] as const).map(([label,format]) => <label key={format} className="flex items-center gap-1">
+      {([['HTML','html'],['Word 分析报告','docx'],['原始简历 PDF','pdf'],['原始 Word 简历','original_docx']] as const).map(([label,format]) => <label key={format} className="flex items-center gap-1">
         <input type="checkbox" checked={formats.includes(format)} onChange={e => setFormats(e.target.checked
           ? [...formats, format] : formats.filter(item => item !== format))} />{label}
       </label>)}
@@ -243,6 +247,7 @@ export function HistoryCandidateIndex({ entries, jobNames, job, onJobChange, bat
         onSelect={(key, checked) => setSelection(current => checked ? [...current, key] : current.filter(item => item !== key))}
         rows={rows.map(row => ({ key: keyOf(row), batchId: row.batch_id, candidateId: row.candidate_id,
           name: row.name, fileName: row.file_name, outcome: row.outcome, batch: { ...row, job_label: jobNames.find(option => option.key === historyJobKey(row.job_name))?.name ?? row.job_name }, hasReport: row.has_report, fingerprint: row.resume_fingerprint, hasOriginalPdf: row.has_original_pdf, hasOriginalDocx: row.has_original_docx,
+          fallbackStatus: processingLabel(row.stage, row.screening_outcome),
           canSelect: fileCount(row) > 0,
           followUp: row.follow_up_status, followUpBusy: Boolean(savingFollowUp),
           retryAction: retryActions(row),

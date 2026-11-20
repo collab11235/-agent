@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>面试后综合对比 · 简历分析 Agent</title>
+<style>
+:root{font-family:Inter,"Microsoft YaHei",sans-serif;color:#192942;background:#f5f7fb;font-size:14px;--sub:#52627b;--line:#dce3ee;--blue:#4841cc;--green:#116654}*{box-sizing:border-box}body{margin:0}button,input,select,textarea{font:inherit}button,select,summary,input[type=checkbox]{cursor:pointer}button,select,input:not([type=checkbox]),textarea{border:1px solid #cad4e2;border-radius:8px;background:#fff;color:#263a58;padding:9px 13px}button{font-weight:600}button:hover{border-color:#8b90cf;background:#f6f6ff}button.primary{color:#fff;background:var(--blue);border-color:var(--blue)}button:disabled{opacity:.5;cursor:default}button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #8d94f4;outline-offset:2px}input[type=checkbox]{accent-color:var(--blue)}[hidden]{display:none!important}
+header{height:62px;background:#101a30;color:white;display:flex;align-items:center;justify-content:space-between;padding:0 28px}header strong{font-size:19px;display:flex;gap:12px;align-items:center}header small{color:#c3cee0}header .mark{display:grid;place-items:center;width:32px;height:34px;border-radius:9px;background:#5851da;font-size:17px}aside{background:white;position:fixed;top:62px;bottom:0;width:186px;border-right:1px solid var(--line);padding:25px 12px}nav button{width:100%;text-align:left;border:0;padding:13px 18px;margin-bottom:6px;color:var(--sub)}nav button[aria-current=page]{background:#eeefff;color:var(--blue);box-shadow:inset 3px 0 var(--blue)}
+main{margin-left:186px;max-width:1390px;padding:25px clamp(22px,4vw,66px) 55px}.crumb,small,.sub{color:var(--sub);font-size:13px}.crumb{margin:0 0 8px}h1,h2,h3,p{margin:0}h1{font-size:29px;letter-spacing:-1px}h2{font-size:19px}h3{font-size:16px}.head,.line,.actions{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}.head{margin:0 0 20px}.head p,.hint{margin-top:7px;color:var(--sub);line-height:1.65}.card{background:white;border:1px solid var(--line);padding:21px 24px;border-radius:14px;margin:14px 0;box-shadow:0 2px 6px #1c2e4e06}.decision{border-left:4px solid #645cdc;background:linear-gradient(95deg,#f5f4ff,white 82%)}.decision h2{font-size:22px;margin:9px 0}.decision p{line-height:1.8}.pill{display:inline-block;color:var(--blue);background:#eaeaff;border-radius:6px;padding:4px 9px;font-weight:650;font-size:12px}.actions{justify-content:flex-start;margin-top:14px}.flat{background:none;border:0;color:var(--blue);padding:6px 0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:15px}.person{border:1px solid var(--line);border-radius:10px;padding:15px 18px;line-height:1.65}.person strong{font-size:17px}.score{font-size:21px;font-weight:700}.person p{margin:9px 0}.tag{font-size:12px;color:var(--green);font-weight:650}.amb{color:#8a570b}summary{color:var(--blue);font-weight:600}details[open]>summary{margin-bottom:10px}blockquote{margin:8px 0;padding:7px 13px;background:#f6f8fb;border-left:3px solid #acb9d2;line-height:1.7}textarea{width:100%;resize:vertical}label.field{display:grid;gap:8px;margin:14px 0;max-width:680px}.ok{color:var(--green)}.err{color:#ac303d}.checkline{display:flex;align-items:center;gap:6px}.tableWrap{overflow:auto}table{border-collapse:collapse;width:100%;margin-top:10px;text-align:left}td,th{padding:11px 8px;border-bottom:1px solid var(--line)}th{color:var(--sub);font-size:12px}form .actions{border-top:1px solid var(--line);padding-top:14px}.pick{display:flex;gap:16px;flex-wrap:wrap}.quiet{color:var(--sub);font-size:13px}.block{display:block}.status{font-weight:600}.sp{margin-top:12px}#decisionNote{min-height:65px}dialog{border:1px solid var(--line);border-radius:14px;padding:24px;max-width:680px;width:90%;box-shadow:0 14px 60px #17294730}dialog::backdrop{background:#101b2e66}dialog h2{margin:10px 0}dialog .person{margin-top:12px}footer{margin-top:20px;color:var(--sub);font-size:12px}
+@media(max-width:850px){aside{width:152px}main{margin-left:152px;padding:20px}.card{padding:16px}.grid{grid-template-columns:1fr}}@media(max-width:600px){aside{position:static;width:auto;padding:5px}nav{display:flex}nav button{text-align:center}main{margin-left:0}header{padding:0 12px}header small{font-size:11px}}
+
+.matrix{table-layout:fixed;min-width:690px;line-height:1.55;margin-top:16px}
+.matrix th,.matrix td{vertical-align:top;padding:14px 12px}
+.matrix thead th{background:#f4f6fa;font-size:14px}.matrix thead small{font-weight:500;margin-left:4px}
+.matrix th:first-child{width:19%}.matrix th:last-child{width:22%}
+.matrix tbody th{font-size:14px;color:#253754}.matrix tbody th small{display:block;font-weight:500;margin-bottom:4px}
+.matrix .priority{background:#f7f7ff}.matrix .priority th{box-shadow:inset 3px 0 #655bd7}
+.matrix td p{margin:5px 0}.matrix td:last-child strong{display:block;color:#3e4280}
+.evidence{font-size:13px;line-height:1.6;margin-top:7px}
+.evidence summary{display:list-item;width:fit-content;padding:2px 8px;border-radius:6px;color:#126455;background:#e9f5ee}
+.evidence.pending summary{background:#fff2da;color:#825110}
+.evidence .question{margin:9px 0 3px;color:#516078}.evidence blockquote{padding:7px 10px;margin:0}
+.evidence mark{background:#ffec9f;color:#302706;padding:0 1px}
+#other{width:min(90%,740px)}#otherTitle{margin-bottom:8px}
+#otherBody article{border-top:1px solid var(--line);padding:14px 0 0;margin-top:15px}
+#otherBody h3{margin-bottom:6px}.cross-links button{padding:5px 10px}
+</style></head><body>
+<header><strong><span class="mark" aria-hidden="true">▤</span>简历分析 Agent</strong><small>交互预览 · 虚构数据</small></header>
+<aside><nav aria-label="预览导航"><button data-view="compare" aria-current="page">历史看板</button><button data-view="zip">批量下载</button><button data-view="job">岗位解析</button></nav></aside>
+<main>
+<section id="compare"><p class="crumb">历史看板 / 岗位统计</p><div class="head"><div><h1>面试后综合对比</h1><p>智能体应用开发工程师 · 招 1 人 · 2 人已确认面试复评</p></div><label>示例场景 <select id="scenario"><option value="clear">分数接近，有关键证据</option><option value="tie">分数接近，证据不足</option></select></label></div>
+<div class="card decision"><span class="pill">岗位匹配结论</span><h2 id="conclusion"></h2><p id="why"></p><details class="sp"><summary>查看岗位原文</summary><blockquote>负责智能体应用开发，须能独立完成生产发布、故障回滚及恢复验证；有自动化测试经验优先。</blockquote></details></div>
+<section class="card" aria-labelledby="matrix-title">
+  <div class="line"><h2 id="matrix-title">关键要求对照</h2><small>同一岗位评分表 · 点开标注可核对面试原话</small></div>
+  <div class="tableWrap"><table class="matrix" aria-labelledby="matrix-title">
+    <thead><tr><th scope="col">岗位关键点</th><th scope="col">林澈 <small>82 分</small></th><th scope="col">叶宁 <small>83 分</small></th><th scope="col">对本岗选择的影响</th></tr></thead>
+    <tbody id="people"></tbody>
+  </table></div>
+  <div class="actions cross-links"><span class="quiet">比较其他岗位</span><button data-other="lin">查看林澈</button><button data-other="ye">查看叶宁</button></div>
+</section>
+<div class="card"><h2>面试官最终意见</h2><form id="decisionForm"><label class="field">本轮选择<select id="choice" required><option value="">请选择</option><option>优先林澈</option><option>优先叶宁</option><option>两人均待补证</option><option>本轮均不推进</option></select></label><label class="field">判断理由<textarea id="decisionNote" required maxlength="600" placeholder="记录决定录用优先级或安排补问的依据"></textarea></label><div class="actions"><button class="primary">保存意见</button><span role="status" id="decisionStatus"></span></div></form></div></section>
+<section id="zip" hidden><p class="crumb">历史看板 / 候选人名单</p><div class="head"><div><h1>批量下载</h1><p>智能体应用开发工程师 · 本次面试候选人</p></div></div>
+<div class="card"><h2>选择候选人</h2><div class="tableWrap"><table><thead><tr><th><input type="checkbox" id="all" aria-label="全选候选人"></th><th>候选人</th><th>分析报告</th><th>已保存原件</th></tr></thead><tbody><tr><td><input class="candidate" type="checkbox" checked value="lin" aria-label="选择林澈"></td><td>林澈</td><td>HTML、Word</td><td>Word 简历</td></tr><tr><td><input class="candidate" type="checkbox" checked value="ye" aria-label="选择叶宁"></td><td>叶宁</td><td>HTML、Word</td><td>PDF 简历</td></tr></tbody></table></div>
+<h3 class="sp">打包内容</h3><div class="pick sp" id="formats"><label><input type="checkbox" value="html" checked> HTML 报告</label><label><input type="checkbox" value="report" checked> Word 分析报告</label><label><input type="checkbox" value="docx" checked> 原始 Word 简历</label><label><input type="checkbox" value="pdf"> 原始 PDF 简历</label></div></div>
+<div class="card"><div class="line"><strong id="count" aria-live="polite"></strong><button id="download" class="primary">下载 ZIP</button></div><p id="unavailable" class="hint"></p><details class="sp"><summary>查看将打包的文件</summary><ul id="files"></ul></details><p id="zipStatus" role="status" class="sp ok"></p></div></section>
+<section id="job" hidden><p class="crumb">岗位解析 / 编辑岗位</p><div class="head"><div><h1>保存岗位配置</h1><p>智能体应用开发工程师</p></div></div>
+<div class="card"><form id="jobForm"><h2>岗位要求</h2><blockquote>独立完成生产发布、故障回滚及恢复验证。</blockquote><label class="field">面试核实重点<textarea id="focus" rows="3" required>请举例说明一次发布故障及回滚后的验证方法。</textarea></label><details><summary>查看评分表</summary><p class="hint">应用开发 40 分 · 独立交付 40 分 · 质量验证 20 分</p></details><div class="actions"><button id="saveJob" class="primary">保存岗位</button><span id="saveStatus" role="status"></span></div></form></div><label class="quiet"><input type="checkbox" id="fail"> 演示保存失败</label></section>
+<footer>本页独立演示，意见与岗位配置仅保存在当前浏览器。</footer></main>
+<dialog id="other" aria-labelledby="otherTitle"><div class="line"><small>按各岗位已确认的要求核对</small><button id="closeOther" autofocus>关闭</button></div><h2 id="otherTitle"></h2><div id="otherBody"></div></dialog>
+<script>
+'use strict';
+const $=s=>document.querySelector(s), $$=s=>Array.from(document.querySelectorAll(s));
+const names={lin:'林澈',ye:'叶宁'}, job='智能体应用开发工程师';
+const read=k=>{try{return JSON.parse(localStorage.getItem('interview-preview-v1/'+k))}catch{return null}};
+function write(k,v){try{localStorage.setItem('interview-preview-v1/'+k,JSON.stringify(v));return true}catch{return false}}
+function show(id){for(const section of ['compare','zip','job']) $('#'+section).hidden=section!==id;for(const b of $$('nav button')){if(b.dataset.view===id)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}window.scrollTo(0,0)}
+$$('nav button').forEach(b=>b.onclick=()=>show(b.dataset.view));
+const releaseQuestion='上次上线时，你负责哪些步骤？';
+const linRelease='发现错误率上升后，我独立切回上一版本，再用回放请求核对成功率和日志。';
+const linParticipated='我参加了上线验收，和组里一起看了发布监控。';
+const yeRelease='接口由我开发，回归用例也是我写的。上线由值班同事操作，我参与排查。';
+
+function evidence(known, brief, question, answer, phrase, gap=''){
+  const label=known?'已证实':'待核实';
+  const quote=answer.replace(phrase,'<mark>'+phrase+'</mark>');
+  return `<p>${brief}</p><details class="evidence ${known?'':'pending'}">
+    <summary>${label} · 看原话</summary><p class="question">问：${question}</p>
+    <blockquote>${quote}</blockquote>${gap?'<p class="quiet">'+gap+'</p>':''}</details>`;
+}
+function releaseEvidence(id,tie){
+  if(id==='ye') return evidence(false,'参与排查，由值班同事执行发布。',releaseQuestion,yeRelease,'上线由值班同事操作','这段回答只涉及本次分工。可追问其他独立发布的经历。');
+  if(tie) return evidence(false,'参与上线验收，个人操作范围待补。',releaseQuestion,linParticipated,'参加了上线验收','需补问本人独立执行的步骤。');
+  return evidence(true,'本人发现异常后执行版本回滚。',releaseQuestion,linRelease,'我独立切回上一版本');
+}
+function renderComparison(){
+  const tie=$('#scenario').value==='tie';
+  $('#conclusion').textContent=tie?'两人的上线职责均待核实，暂时无法区分':'本岗优先林澈，关键差异在独立处理上线故障';
+  $('#why').textContent=tie?'同题补问两人：「最近一次发布异常时，哪些步骤由你独立完成？你用什么结果确认服务恢复？」':'两人复评分只差 1 分。林澈说明了本人回滚和验证的步骤；叶宁能说明开发与测试贡献，独立上线经历仍待补问。';
+  const linAnswer=tie?linParticipated:linRelease;
+  const rows=[
+    ['必备','独立处理上线故障',releaseEvidence('lin',tie),releaseEvidence('ye',tie),tie?'共同缺口':'决定性差异',tie?'两人都需补问负责范围。':'林澈有直接面试依据，叶宁待补证。'],
+    ['必备','验证故障恢复',tie
+      ?evidence(false,'提到看监控，恢复判据待补。',releaseQuestion,linAnswer,'一起看了发布监控')
+      :evidence(true,'回放请求，再核对成功率和日志。',releaseQuestion,linAnswer,'用回放请求核对成功率和日志'),
+      evidence(false,'提到参与排查，未说明恢复判据。',releaseQuestion,yeRelease,'我参与排查','可追问当时核验了哪些指标。'),
+      tie?'共同追问':'恢复验证',tie?'要求两人各举一个可复查的结果。':'林澈能说明如何判断回滚生效。'],
+    ['加分','开发与回归测试',evidence(false,'本轮回答未涉及用例编写。',releaseQuestion,linAnswer,tie?'上线验收':'回放请求','下一问可核实本人编写过哪些自动化用例。'),
+      evidence(true,'本人开发接口并编写回归用例。',releaseQuestion,yeRelease,'回归用例也是我写的'),
+      '叶宁的优势','已有测试贡献的依据，独立上线仍需单独核实。']
+  ];
+  $('#people').innerHTML=rows.map(([priority,title,lin,ye,focus,impact],index)=>
+    `<tr class="${index===0?'priority':''}"><th scope="row"><small>${priority}</small>${title}</th>
+    <td>${lin}</td><td>${ye}</td><td><strong>${focus}</strong>${impact}</td></tr>`).join('');
+  const saved=read('decision/'+$('#scenario').value);
+  $('#choice').value=saved?.choice||'';$('#decisionNote').value=saved?.note||'';
+  $('#decisionStatus').textContent=saved?'已载入上次保存的意见':'';
+}
+$('#scenario').onchange=renderComparison;
+$$('[data-other]').forEach(button=>button.onclick=()=>{
+  const id=button.dataset.other,tie=$('#scenario').value==='tie';
+  $('#otherTitle').textContent=names[id]+'更适合哪个岗位？';
+  const conclusion=id==='ye'?'目前后端开发的关键要求有更直接的证据。':tie?'当前岗位需补证，后端开发尚未评估。':'当前岗位的故障处理有直接依据，后端岗位尚未评估。';
+  const backend=id==='ye'
+    ?evidence(true,'本人实现接口限流、重试，并补齐回归用例。','订单接口的可靠性和测试由谁负责？','订单接口的限流和重试由我实现，我为超时和重复提交补了回归用例。','我为超时和重复提交补了回归用例')
+    :'<p class="hint">尚未评估。缺少按该岗位要求核对的面试记录。</p>';
+  $('#otherBody').innerHTML=`<p><strong>${conclusion}</strong></p>
+    <article><h3>${job}</h3><small>关键要求 · 独立发布、回滚和恢复验证</small>${releaseEvidence(id,tie)}</article>
+    <article><h3>后端开发工程师</h3><small>关键要求 · 独立实现接口并编写回归用例</small>${backend}</article>`;
+  $('#other').showModal();
+});
+$('#closeOther').onclick=()=>$('#other').close();
+$('#decisionForm').oninput=()=>$('#decisionStatus').textContent='有未保存的意见';
+$('#decisionForm').onsubmit=e=>{e.preventDefault();const note=$('#decisionNote').value.trim();if(!note){$('#decisionStatus').textContent='请填写判断理由';return}$('#decisionStatus').textContent=write('decision/'+$('#scenario').value,{note,choice:$('#choice').value})?'最终意见已保存':'浏览器未允许保存，请保留当前页面'};
+$('#focus').value=read('focus')||$('#focus').value;
+$('#focus').oninput=()=>$('#saveStatus').textContent='有未保存的修改';
+$('#jobForm').onsubmit=async e=>{e.preventDefault();const btn=$('#saveJob'),msg=$('#saveStatus'),field=$('#focus'),fail=$('#fail').checked;btn.disabled=field.disabled=true;btn.textContent='正在保存…';msg.textContent='';await new Promise(r=>setTimeout(r,360));const ok=Boolean(field.value.trim())&&!fail&&write('focus',field.value);msg.className=ok?'ok':'err';msg.textContent=ok?'岗位「'+job+'」已保存':fail?'模拟连接失败，内容已保留，请重试。':'保存失败，请检查输入及浏览器存储权限。';btn.textContent='保存岗位';btn.disabled=field.disabled=false};
+const sampleFiles=[{"id":"lin","kind":"html","path":"分析报告/林澈.html","crc":2095798534,"data":"PCFkb2N0eXBlIGh0bWw+PGh0bWwgbGFuZz0iemgtQ04iPjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij48dGl0bGU+5p6X5r6IIMK3IOiZmuaehOWAmemAieS6uumdouivleWkjeivhOaKpeWRijwvdGl0bGU+PGgxPuael+a+iCDCtyDomZrmnoTlgJnpgInkurrpnaLor5XlpI3or4TmiqXlkYo8L2gxPjxwPuaZuuiDveS9k+W6lOeUqOW8gOWPkeW3peeoi+W4iDwvcD48cD7lt7Lnoa7orqTlpI3or4QgODIgLyAxMDA8L3A+PHA+5q2k5paH5Lu25LuF5L6b5LiL6L296aKE6KeI44CCPC9wPg=="},{"id":"lin","kind":"report","path":"分析报告/林澈.docx","crc":2713381546,"data":"UEsDBBQAAAAIAGlvdF10JJxTuwAAAD4BAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbJWQuQ7CMAyGX6XKiqgRAwNquwArMPACVuq2EbkUuxxvT8o1sDHa//FZrk73SFzcnPVcq0EkrgFYD+SQyxDJZ6ULyaHkMfUQUZ+xJ1guFivQwQt5mcvUoZpqSx2OVordLa/ZBF+rRJZVsXkZJ1atMEZrNErW4eLbH8r8TShz8unhwUSeZYOCpjpcKCXTUnHEJHt0uQ6uIbXQBj26jCgn41+80HVG0zc/tcUUNDEb3ztbfhWHxn/ugOfbmgdQSwMEFAAAAAgAaW90XWF7L0OJAAAA8gAAAAsAAABfcmVscy8ucmVsc43POw4CIRAG4KsQDrCzWlgYoLLZ1ngBAsMjLo8MGPX2UlisxsJy5p98f0accdU9ltxCrI090pqb5KH3egRoJmDSbSoV80hcoaT7GMlD1eaqPcJ+ng9AW4MrsTXZYiWnxe44uzwr/mMX56LBUzG3hLn/qPi6GLImj13yeyEL9r2eBstBCfh4Ub0AUEsDBBQAAAAIAGlvdF0zoyF8AAEAAHQBAAARAAAAd29yZC9kb2N1bWVudC54bWyzKbdKyU8uzU3NK1GoyM3JK7Yqt1XKKCkpsNLXL07OSM1NLNbLL0jNA8ql5RflJpYAuUXp+uX5RSkFRfnJqcXFmXnpuTn6RgYGZvq5iZl5SnY25VZJ+SmVILoARBSBiBK7Z/OmP9vXoXBou8KLmbOezWt52jDzZUPnk127Xs5d9GL91KdLel+sb3nWtfTpxC4bfZAGEFkEJgswzJq560Xz3id7Jz/dNeX5lBVP9zQ87Z/4dPvS5yu6n+7oIKj96fZNzxeue7FuCcRSBQsjBX0FQwMDwvauXfJsWvuT3due7G59sm/2kx3dL/bufbmo5cXyjscNTVi068PCQh8RznYAUEsBAhQAFAAAAAgAaW90XXQknFO7AAAAPgEAABMAAAAAAAAAAAAAAIABAAAAAFtDb250ZW50X1R5cGVzXS54bWxQSwECFAAUAAAACABpb3RdYXsvQ4kAAADyAAAACwAAAAAAAAAAAAAAgAHsAAAAX3JlbHMvLnJlbHNQSwECFAAUAAAACABpb3RdM6MhfAABAAB0AQAAEQAAAAAAAAAAAAAAgAGeAQAAd29yZC9kb2N1bWVudC54bWxQSwUGAAAAAAMAAwC5AAAAzQIAAAAA"},{"id":"ye","kind":"html","path":"分析报告/叶宁.html","crc":3000856763,"data":"PCFkb2N0eXBlIGh0bWw+PGh0bWwgbGFuZz0iemgtQ04iPjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij48dGl0bGU+5Y+25a6BIMK3IOiZmuaehOWAmemAieS6uumdouivleWkjeivhOaKpeWRijwvdGl0bGU+PGgxPuWPtuWugSDCtyDomZrmnoTlgJnpgInkurrpnaLor5XlpI3or4TmiqXlkYo8L2gxPjxwPuaZuuiDveS9k+W6lOeUqOW8gOWPkeW3peeoi+W4iDwvcD48cD7lt7Lnoa7orqTlpI3or4QgODMgLyAxMDA8L3A+PHA+5q2k5paH5Lu25LuF5L6b5LiL6L296aKE6KeI44CCPC9wPg=="},{"id":"ye","kind":"report","path":"分析报告/叶宁.docx","crc":2327983651,"data":"UEsDBBQAAAAIAGlvdF10JJxTuwAAAD4BAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbJWQuQ7CMAyGX6XKiqgRAwNquwArMPACVuq2EbkUuxxvT8o1sDHa//FZrk73SFzcnPVcq0EkrgFYD+SQyxDJZ6ULyaHkMfUQUZ+xJ1guFivQwQt5mcvUoZpqSx2OVordLa/ZBF+rRJZVsXkZJ1atMEZrNErW4eLbH8r8TShz8unhwUSeZYOCpjpcKCXTUnHEJHt0uQ6uIbXQBj26jCgn41+80HVG0zc/tcUUNDEb3ztbfhWHxn/ugOfbmgdQSwMEFAAAAAgAaW90XWF7L0OJAAAA8gAAAAsAAABfcmVscy8ucmVsc43POw4CIRAG4KsQDrCzWlgYoLLZ1ngBAsMjLo8MGPX2UlisxsJy5p98f0accdU9ltxCrI090pqb5KH3egRoJmDSbSoV80hcoaT7GMlD1eaqPcJ+ng9AW4MrsTXZYiWnxe44uzwr/mMX56LBUzG3hLn/qPi6GLImj13yeyEL9r2eBstBCfh4Ub0AUEsDBBQAAAAIAGlvdF0rl3/dAQEAAHQBAAARAAAAd29yZC9kb2N1bWVudC54bWyzKbdKyU8uzU3NK1GoyM3JK7Yqt1XKKCkpsNLXL07OSM1NLNbLL0jNA8ql5RflJpYAuUXp+uX5RSkFRfnJqcXFmXnpuTn6RgYGZvq5iZl5SnY25VZJ+SmVILoARBSBiBK7p/3bnq5rVDi0XeHFzFnP5rU8bZj5sqHzya5dL+cuerF+6tMlvS/WtzzrWvp0YpeNPkgDiCwCkwXoZj2buetF894neyc/3TXl+ZQVT/c0PO2f+HT70ucrup/u6CCo/en2Tc8XrnuxbgnEUgULYwV9BUMDA8L2rl3ybFr7k93bnuxufbJv9pMd3S/27n25qOXF8o7HDU1YtOvDwkIfEc52AFBLAQIUABQAAAAIAGlvdF10JJxTuwAAAD4BAAATAAAAAAAAAAAAAACAAQAAAABbQ29udGVudF9UeXBlc10ueG1sUEsBAhQAFAAAAAgAaW90XWF7L0OJAAAA8gAAAAsAAAAAAAAAAAAAAIAB7AAAAF9yZWxzLy5yZWxzUEsBAhQAFAAAAAgAaW90XSuXf90BAQAAdAEAABEAAAAAAAAAAAAAAIABngEAAHdvcmQvZG9jdW1lbnQueG1sUEsFBgAAAAADAAMAuQAAAM4CAAAAAA=="},{"id":"lin","kind":"docx","path":"原始简历/林澈.docx","crc":3823215873,"data":"UEsDBBQAAAAIAGlvdF10JJxTuwAAAD4BAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbJWQuQ7CMAyGX6XKiqgRAwNquwArMPACVuq2EbkUuxxvT8o1sDHa//FZrk73SFzcnPVcq0EkrgFYD+SQyxDJZ6ULyaHkMfUQUZ+xJ1guFivQwQt5mcvUoZpqSx2OVordLa/ZBF+rRJZVsXkZJ1atMEZrNErW4eLbH8r8TShz8unhwUSeZYOCpjpcKCXTUnHEJHt0uQ6uIbXQBj26jCgn41+80HVG0zc/tcUUNDEb3ztbfhWHxn/ugOfbmgdQSwMEFAAAAAgAaW90XWF7L0OJAAAA8gAAAAsAAABfcmVscy8ucmVsc43POw4CIRAG4KsQDrCzWlgYoLLZ1ngBAsMjLo8MGPX2UlisxsJy5p98f0accdU9ltxCrI090pqb5KH3egRoJmDSbSoV80hcoaT7GMlD1eaqPcJ+ng9AW4MrsTXZYiWnxe44uzwr/mMX56LBUzG3hLn/qPi6GLImj13yeyEL9r2eBstBCfh4Ub0AUEsDBBQAAAAIAGlvdF2Hc2y71wAAACwBAAARAAAAd29yZC9kb2N1bWVudC54bWyzKbdKyU8uzU3NK1GoyM3JK7Yqt1XKKCkpsNLXL07OSM1NLNbLL0jNA8ql5RflJpYAuUXp+uX5RSkFRfnJqcXFmXnpuTn6RgYGZvq5iZl5SnY25VZJ+SmVILoARBSBiBK7Z/OmP9vXoXBou8KLmbOezWt5vq7haV+bjT5IDkQWgckCDG0zd71o3vtk7+Snu6Y8n7Li6Z6Gp/0Tn25f+nxF99MdHQS1v9gy/8WWxc+nzH+yazlI447mJzv6nk1tfTlrztPZ857tnvW4oQmLIfowP+gjwscOAFBLAQIUABQAAAAIAGlvdF10JJxTuwAAAD4BAAATAAAAAAAAAAAAAACAAQAAAABbQ29udGVudF9UeXBlc10ueG1sUEsBAhQAFAAAAAgAaW90XWF7L0OJAAAA8gAAAAsAAAAAAAAAAAAAAIAB7AAAAF9yZWxzLy5yZWxzUEsBAhQAFAAAAAgAaW90XYdzbLvXAAAALAEAABEAAAAAAAAAAAAAAIABngEAAHdvcmQvZG9jdW1lbnQueG1sUEsFBgAAAAADAAMAuQAAAKQCAAAAAA=="},{"id":"ye","kind":"pdf","path":"原始简历/叶宁.pdf","crc":4272423262,"data":"JVBERi0xLjMKJZOMi54gUmVwb3J0TGFiIEdlbmVyYXRlZCBQREYgZG9jdW1lbnQgKG9wZW5zb3VyY2UpCjEgMCBvYmoKPDwKL0YxIDIgMCBSIC9GMiAzIDAgUgo+PgplbmRvYmoKMiAwIG9iago8PAovQmFzZUZvbnQgL0hlbHZldGljYSAvRW5jb2RpbmcgL1dpbkFuc2lFbmNvZGluZyAvTmFtZSAvRjEgL1N1YnR5cGUgL1R5cGUxIC9UeXBlIC9Gb250Cj4+CmVuZG9iagozIDAgb2JqCjw8Ci9CYXNlRm9udCAvU1RTb25nLUxpZ2h0IC9EZXNjZW5kYW50Rm9udHMgWyA8PAovQmFzZUZvbnQgL1NUU29uZy1MaWdodCAvQ0lEU3lzdGVtSW5mbyA8PAovT3JkZXJpbmcgKEdCMSkgL1JlZ2lzdHJ5IChBZG9iZSkgL1N1cHBsZW1lbnQgMAo+PiAvRFcgMTAwMCAvRm9udERlc2NyaXB0b3IgPDwKL0FzY2VudCA3NTIgL0NhcEhlaWdodCA3MzcgL0Rlc2NlbnQgLTI3MSAvRmxhZ3MgNiAvRm9udEJCb3ggWyAtMjUgLTI1NCAxMDAwIDg4MCBdIC9Gb250TmFtZSAvU1RTb25nU3RkLUxpZ2h0IAogIC9JdGFsaWNBbmdsZSAwIC9MZWFkaW5nIDE0OCAvTWF4V2lkdGggMTAwMCAvTWlzc2luZ1dpZHRoIDUwMCAvU3RlbUggOTEgL1N0ZW1WIDU4IAogIC9UeXBlIC9Gb250RGVzY3JpcHRvciAvWEhlaWdodCA1NTMKPj4gL1N1YnR5cGUgL0NJREZvbnRUeXBlMCAvVHlwZSAvRm9udCAKICAvVyBbIDEgWyAyMDcgMjcwIDM0MiA0NjcgNDYyIDc5NyA3MTAgMjM5IDM3NCBdIDEwIFsgMzc0IDQyMyA2MDUgMjM4IDM3NSAyMzggMzM0IDQ2MiBdIDE4IDI2IDQ2MiAyNyAyOCAyMzggCiAgMjkgMzEgNjA1IDMyIFsgMzQ0IDc0OCA2ODQgNTYwIDY5NSA3MzkgNTYzIDUxMSA3MjkgNzkzIAogIDMxOCAzMTIgNjY2IDUyNiA4OTYgNzU4IDc3MiA1NDQgNzcyIDYyOCAKICA0NjUgNjA3IDc1MyA3MTEgOTcyIDY0NyA2MjAgNjA3IDM3NCAzMzMgCiAgMzc0IDYwNiA1MDAgMjM5IDQxNyA1MDMgNDI3IDUyOSA0MTUgMjY0IAogIDQ0NCA1MTggMjQxIDIzMCA0OTUgMjI4IDc5MyA1MjcgNTI0IF0gODEgWyA1MjQgNTA0IDMzOCAzMzYgMjc3IDUxNyA0NTAgNjUyIDQ2NiA0NTIgCiAgNDA3IDM3MCAyNTggMzcwIDYwNSBdIF0KPj4gXSAvRW5jb2RpbmcgL1VuaUdCLVVDUzItSCAvTmFtZSAvRjIgL1N1YnR5cGUgL1R5cGUwIC9UeXBlIC9Gb250Cj4+CmVuZG9iago0IDAgb2JqCjw8Ci9Db250ZW50cyA4IDAgUiAvTWVkaWFCb3ggWyAwIDAgNTk1LjI3NTYgODQxLjg4OTggXSAvUGFyZW50IDcgMCBSIC9SZXNvdXJjZXMgPDwKL0ZvbnQgMSAwIFIgL1Byb2NTZXQgWyAvUERGIC9UZXh0IC9JbWFnZUIgL0ltYWdlQyAvSW1hZ2VJIF0KPj4gL1JvdGF0ZSAwIC9UcmFucyA8PAoKPj4gCiAgL1R5cGUgL1BhZ2UKPj4KZW5kb2JqCjUgMCBvYmoKPDwKL1BhZ2VNb2RlIC9Vc2VOb25lIC9QYWdlcyA3IDAgUiAvVHlwZSAvQ2F0YWxvZwo+PgplbmRvYmoKNiAwIG9iago8PAovQXV0aG9yIChhbm9ueW1vdXMpIC9DcmVhdGlvbkRhdGUgKEQ6MjAyNjExMjAxMzU5MTgrMDgnMDAnKSAvQ3JlYXRvciAoYW5vbnltb3VzKSAvS2V5d29yZHMgKCkgL01vZERhdGUgKEQ6MjAyNjExMjAxMzU5MTgrMDgnMDAnKSAvUHJvZHVjZXIgKFJlcG9ydExhYiBQREYgTGlicmFyeSAtIFwob3BlbnNvdXJjZVwpKSAKICAvU3ViamVjdCAodW5zcGVjaWZpZWQpIC9UaXRsZSAodW50aXRsZWQpIC9UcmFwcGVkIC9GYWxzZQo+PgplbmRvYmoKNyAwIG9iago8PAovQ291bnQgMSAvS2lkcyBbIDQgMCBSIF0gL1R5cGUgL1BhZ2VzCj4+CmVuZG9iago4IDAgb2JqCjw8Ci9GaWx0ZXIgWyAvQVNDSUk4NURlY29kZSAvRmxhdGVEZWNvZGUgXSAvTGVuZ3RoIDIwOQo+PgpzdHJlYW0KR2FybzldKlxVKiRxOidsTUAyPVdUaDRDT2cnWlBJWzBAIUpDcERvTVlbPz43Um9vbXVRJTpgNG10O1licTtJSWwhLE5AbSpKNE5BImlqJmIqakYxMGxpayRPXiRtNVxIW2AqPCQkQE5XbjctS2JbI2ptdUtcMihkIlheZC8jLC1HNFNhbC1AQSckT2olNkZNaWpSa2BrI3EpS0VRW0AuIkVHQS9rR0UxYlwodHJIalFhJDxbNEJWcyNEMixgWmksJ1w8UU9iZ04jTHJsQDEmfj5lbmRzdHJlYW0KZW5kb2JqCnhyZWYKMCA5CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDA2MSAwMDAwMCBuIAowMDAwMDAwMTAyIDAwMDAwIG4gCjAwMDAwMDAyMDkgMDAwMDAgbiAKMDAwMDAwMTE0MiAwMDAwMCBuIAowMDAwMDAxMzQ1IDAwMDAwIG4gCjAwMDAwMDE0MTMgMDAwMDAgbiAKMDAwMDAwMTY3NCAwMDAwMCBuIAowMDAwMDAxNzMzIDAwMDAwIG4gCnRyYWlsZXIKPDwKL0lEIApbPGM3MDllNzhlMGZhMTg1MTNlYjliNmFkNDg0NmNjZTEyPjxjNzA5ZTc4ZTBmYTE4NTEzZWI5YjZhZDQ4NDZjY2UxMj5dCiUgUmVwb3J0TGFiIGdlbmVyYXRlZCBQREYgZG9jdW1lbnQgLS0gZGlnZXN0IChvcGVuc291cmNlKQoKL0luZm8gNiAwIFIKL1Jvb3QgNSAwIFIKL1NpemUgOQo+PgpzdGFydHhyZWYKMjAzMgolJUVPRgo="}];
+function selected(){const ids=$$('.candidate:checked').map(x=>x.value),formats=$$('#formats input:checked').map(x=>x.value);return {ids,formats,files:sampleFiles.filter(f=>ids.includes(f.id)&&formats.includes(f.kind))}}
+function renderZip(){const {ids,formats,files}=selected();$('#all').checked=ids.length===2;$('#all').indeterminate=ids.length===1;$('#count').textContent='已选 '+ids.length+' 人 · 将下载 '+files.length+' 个文件';$('#download').disabled=!files.length;$('#files').replaceChildren(...files.map(f=>{const li=document.createElement('li');li.textContent=f.path;return li}));const missing=[];for(const id of ids){for(const [key,label] of [['docx','Word'],['pdf','PDF']])if(formats.includes(key)&&!files.some(f=>f.id===id&&f.kind===key))missing.push(names[id]+'没有 '+label+' 原件')}$('#unavailable').textContent=!ids.length?'请选择候选人。':!formats.length?'请选择文件格式。':missing.length?missing.join('；')+'。仅打包可用文件。':'';$('#zipStatus').textContent=''}
+$('#all').onchange=e=>{$$('.candidate').forEach(cb=>cb.checked=e.target.checked);renderZip()};$$('.candidate,#formats input').forEach(x=>x.onchange=renderZip);
+// Store the selected embedded samples in an uncompressed UTF-8 ZIP.
+function packZip(files){
+ const parts=[],directory=[];let offset=0,dirSize=0;
+ function header(length,signature){const bytes=new Uint8Array(length),view=new DataView(bytes.buffer);view.setUint32(0,signature,true);return {bytes,u16:(at,n)=>view.setUint16(at,n,true),u32:(at,n)=>view.setUint32(at,n,true)}}
+ for(const file of files){
+   const name=new TextEncoder().encode(file.path),data=Uint8Array.from(atob(file.data),c=>c.charCodeAt(0));
+   const local=header(30,0x04034b50);local.u16(4,20);local.u16(6,0x800);local.u16(12,0x21);local.u32(14,file.crc);local.u32(18,data.length);local.u32(22,data.length);local.u16(26,name.length);
+   parts.push(local.bytes,name,data);
+   const entry=header(46,0x02014b50);entry.u16(4,20);entry.u16(6,20);entry.u16(8,0x800);entry.u16(14,0x21);entry.u32(16,file.crc);entry.u32(20,data.length);entry.u32(24,data.length);entry.u16(28,name.length);entry.u32(42,offset);
+   directory.push(entry.bytes,name);dirSize+=46+name.length;offset+=30+name.length+data.length;
+ }
+ const end=header(22,0x06054b50);end.u16(8,files.length);end.u16(10,files.length);end.u32(12,dirSize);end.u32(16,offset);
+ return new Blob([...parts,...directory,end.bytes],{type:'application/zip'});
+}
+$('#download').onclick=()=>{const {files}=selected();if(!files.length)return;const url=URL.createObjectURL(packZip(files)),a=document.createElement('a');a.href=url;a.download='智能体应用开发工程师-虚构样例.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);$('#zipStatus').textContent='已生成 ZIP，共 '+files.length+' 个文件。'};
+renderComparison();renderZip();
+</script></body></html>

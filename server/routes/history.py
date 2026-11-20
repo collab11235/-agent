@@ -51,7 +51,7 @@ from tools.docx_tool import parse_docx
 
 router = APIRouter(prefix="/api/history", tags=["history"])
 ReportFormat = Literal["html", "docx"]
-ArchiveFormat = Literal["html", "docx", "pdf"]
+ArchiveFormat = Literal["html", "docx", "pdf", "original_docx"]
 BatchStatus = Literal["pending", "in_progress", "reviewed", "completed", "archived"]
 REPORT_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"}
 
@@ -208,8 +208,8 @@ def original_resume_pdf(key: UUID, candidate_id: UUID, download: bool = False):
 
 @router.get("/{key}/candidates/{candidate_id}/original.docx")
 def original_resume_docx(key: UUID, candidate_id: UUID, download: bool = False):
-    original = _access(history.get_original_resume, key, candidate_id)
-    if original is None or not original[0].lower().endswith(".docx") or not original[1].startswith(b"PK\x03\x04"):
+    original = _access(history.get_original_docx, key, candidate_id)
+    if original is None:
         raise HTTPException(404, "这条记录没有保存原始 DOCX 简历。")
     filename, content = original
     filename = filename.replace("\\", "/").rsplit("/", 1)[-1]
@@ -535,7 +535,7 @@ def _download_archive(selected, formats, name):
             for index, (row, batch) in enumerate(selected, start=1):
                 analysis = row.get("analysis")
                 has_report = isinstance(analysis, dict) and analysis.get("report") is not None
-                if wants_report and (has_report or "pdf" not in formats):
+                if wants_report and (has_report or formats.isdisjoint({"pdf", "original_docx"})):
                     candidate = _saved_report(row)
                     interview = _report_interview(batch, candidate.candidate_id)
                     label = candidate.name or re.sub(r"\.[^.]+$", "", candidate.file_name)
@@ -550,6 +550,12 @@ def _download_archive(selected, formats, name):
                         original_name, content = original
                         stem = re.sub(r"\.pdf$", "", original_name, flags=re.IGNORECASE)
                         archive.writestr(f"{_archive_filename(index, stem, 150)}.pdf", content)
+                if "original_docx" in formats and row.get("has_original_docx"):
+                    original = _access(history.get_original_docx, UUID(batch["id"]), UUID(row["candidate_id"]))
+                    if original:
+                        original_name, content = original
+                        stem = re.sub(r"\.docx$", "", original_name, flags=re.IGNORECASE)
+                        archive.writestr(f"原始简历/{_archive_filename(index, stem, 150)}.docx", content)
             if not archive.namelist():
                 raise HTTPException(404, "所选候选人没有可下载的文件。")
         headers = {**REPORT_HEADERS, "Content-Disposition": f'attachment; filename="{name}.zip"',

@@ -206,7 +206,7 @@ export function HistoryDashboard({ initialBatch = '', revision = 0 }: { initialB
   }
 
   function deleteJob(row: JobRow) {
-    if (!window.confirm(`彻底删除「${row.settings.display_name}」的 ${(entries ?? []).filter(entry => historyJobKey(entry.job_name) === row.key).length} 条历史分析记录、反馈及关联原件？岗位解析配置会保留。删除后无法恢复。`)) return
+    if (!window.confirm(`彻底删除「${row.settings.display_name}」的 ${(entries ?? []).filter(entry => historyJobKey(entry.job_name) === row.key).length} 条候选人历史记录及其分析报告、关联简历原件？已保存的岗位要求和评分表会保留。删除后无法恢复。`)) return
     void act(async () => {
       await deleteHistoryJob(row.sourceName)
       if (job === row.key) openList('', '', false)
@@ -292,10 +292,10 @@ export function HistoryDashboard({ initialBatch = '', revision = 0 }: { initialB
                     ? <button className="history-action" disabled={busy || remotePreview}
                         onClick={() => void act(() => store(row, { ...row.settings, hidden: false }))}>恢复到看板</button>
                     : <button className="history-action" onClick={() => openList(row.key)}>查看名单</button>}
-                  <RowMenu>{row.settings.hidden
-                    ? <button className="history-action text-rose-700" disabled={busy || remotePreview} onClick={() => deleteJob(row)}>永久删除岗位历史</button>
-                    : <><button className="history-action" disabled={busy || remotePreview} onClick={() => { setDraftError(''); setDraft(row) }}>编辑岗位</button>
+                  <RowMenu>
+                    {!row.settings.hidden && <><button className="history-action" disabled={busy || remotePreview} onClick={() => { setDraftError(''); setDraft(row) }}>编辑岗位</button>
                       <button className="history-action" disabled={busy || remotePreview} onClick={() => hideJob(row)}>从看板隐藏</button></>}
+                    <button className="history-action text-rose-700" disabled={busy || remotePreview} onClick={() => deleteJob(row)}>删除岗位及简历</button>
                   </RowMenu>
                 </div></td>
               </tr>)}</tbody>

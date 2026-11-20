@@ -5,7 +5,7 @@ import json
 from pydantic import ValidationError
 
 from agents.match_summary import summarize_match
-from models.schemas import CandidateOutcome, EvaluationResult, ScoreLines, ScoringSchema
+from models.schemas import MatchPoint, CandidateOutcome, EvaluationResult, ScoreLines, ScoringSchema
 
 LABELS = {
     "advance": "优秀",
@@ -29,6 +29,41 @@ def outcome_status(verdict, score, lines: ScoreLines, *, legacy_exclusion=False)
     return "backup"
 
 
+def dimension_points(analysis, dimensions, status):
+    rubric = {item["name"]: item for item in analysis.get("rubric") or []}
+    positive = status in {"advance", "priority_review"}
+    ranked = []
+    for row in dimensions:
+        item = rubric.get(row.get("name"))
+        if not item or row.get("score") is None:
+            continue
+        impact = row["score"] if positive else item["max_points"] - row["score"]
+        if impact <= 0:
+            continue
+        evidence = (row.get("evidence") or "").strip()
+        label = item["label"]
+        if row.get("evidence_status") == "unverified" or not evidence:
+            detail = "现有材料缺少能核对这项要求的具体经历。"
+            title = label + "待核实"
+        elif positive:
+            title, detail = label, evidence
+        else:
+            title = label
+            detail = row.get("gap") or row.get("reason") or evidence
+        # Keep the first complete finding. The full assessment remains under each dimension.
+        detail = detail.partition("。")[0].partition("；")[0].strip()
+        if detail:
+            ranked.append((impact, MatchPoint(title=title, detail=detail.rstrip("。") + "。")))
+    ranked.sort(key=lambda entry: -entry[0])
+    points = []
+    for _, point in ranked:
+        if all(point.detail != saved.detail for saved in points):
+            points.append(point)
+        if len(points) == 3:
+            break
+    return points
+
+
 def current_outcome(candidate: dict, confirmation: dict | None = None, *, score_lines: dict | None = None) -> CandidateOutcome:
     lines = ScoreLines.model_validate(score_lines or {})
     initial_analysis = candidate.get("analysis") or {}
@@ -41,6 +76,7 @@ def current_outcome(candidate: dict, confirmation: dict | None = None, *, score_
     verdict = match.get("verdict")
     legacy_exclusion = bool(candidate.get("initial_screen") and candidate.get("stage") == "filtered")
     confirmed_at = confirmation.get("confirmed_at") if confirmation else None
+    effective_dimensions = initial_analysis.get("dimensions") or []
     if confirmation:
         accepted = set(confirmation.get("accepted_dimensions") or [])
         changes = {
@@ -59,6 +95,11 @@ def current_outcome(candidate: dict, confirmation: dict | None = None, *, score_
                     if row.name in changes else row
                     for row in analysis.dimensions
                 ]
+                effective_dimensions = [row.model_dump() for row in dimensions]
+                for row in effective_dimensions:
+                    if row["name"] in changes:
+                        row["gap"] = ""
+                        row["reason"] = changes[row["name"]].get("reason", "")
                 updated = summarize_match(
                     ScoringSchema(dimensions=analysis.rubric), dimensions, analysis.required_checks,
                     [row.requirement for row in analysis.required_checks if row.decision_role == "screen"],
@@ -69,10 +110,20 @@ def current_outcome(candidate: dict, confirmation: dict | None = None, *, score_
         if verdict != "gate_conflict" and match.get("verdict") == "gate_conflict":
             verdict, reason = "gate_conflict", match.get("reason") or reason
     status = outcome_status(verdict, score, lines, legacy_exclusion=legacy_exclusion)
-    if status == "filtered" and verdict != "gate_conflict" and not legacy_exclusion:
-        reason = f"当前分低于本批次的岗位不匹配线（{lines.mismatch_below} 分）。"
+    points = []
+    if score is not None:
+        if legacy_exclusion or verdict == "gate_conflict":
+            if reason:
+                points.append(MatchPoint(title="岗位门槛冲突", detail=reason))
+        else:
+            points = dimension_points(initial_analysis, effective_dimensions, status)
+            if verdict == "needs_review" and status == "priority_review" and reason:
+                points = [MatchPoint(title="需优先核实", detail=reason), *points[:2]]
+            if points:
+                reason = " ".join(f"{p.title}：{p.detail}" for p in points)
     return CandidateOutcome(initial_score=initial, current_score=score, confirmed_at=confirmed_at,
-                            status=status, reason=reason)
+                            status=status, reason=reason, match_points=points,
+                            mismatch_below=lines.mismatch_below if score is not None else None)
 
 
 def history_candidates(batch: dict) -> list[dict]:

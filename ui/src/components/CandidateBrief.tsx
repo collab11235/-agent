@@ -245,12 +245,15 @@ export function CandidateBrief({ analysis, outcome, previewUrl, editor }: {
       <div className={`grid gap-2 ${customers.length ? 'sm:grid-cols-2' : ''}`}>
         <article className="min-w-0 rounded-xl border border-emerald-100 bg-emerald-50/50 p-3">
           <h4 className="font-semibold text-slate-800">岗位匹配</h4>
-          <p className="mt-1 text-lg font-bold tabular-nums text-emerald-950">{score != null ? `${score} / 100 · ` : ''}{verdict}</p>
-          <p className="mt-1 break-words text-slate-700">{points[1]} {points[2]}</p>
+          <p className="mt-1 text-2xl font-bold tabular-nums text-emerald-950">{score != null ? `${score} / 100 · ` : ''}{verdict}</p>
+          {outcome?.mismatch_below != null && <span className="text-base text-slate-600">不匹配线 {outcome.mismatch_below} 分</span>}
+          {outcome?.match_points?.length ? <ol className="mt-4 list-decimal space-y-3 pl-7 text-lg leading-relaxed marker:font-semibold">
+            {outcome.match_points.map(point => <li key={point.title + point.detail}><strong>{point.title}</strong><div>{point.detail}</div></li>)}
+          </ol> : <p className="mt-3 text-lg leading-relaxed">{outcome?.reason || [points[1], points[2]].join(' ')}</p>}
         </article>
         {customers.length > 0 && <article className="min-w-0 rounded-xl border border-emerald-100 bg-emerald-50/50 p-3">
           <h4 className="font-semibold text-slate-800">客户明确提出的要求</h4>
-          <p className="mt-1 text-lg font-bold tabular-nums text-emerald-950">{customerHits} / {customers.length} 项有证据</p>
+          <p className="mt-1 text-2xl font-bold tabular-nums text-emerald-950">{customerHits} / {customers.length} 项有证据</p>
           <p className="mt-1 break-words text-slate-700">{customerPending ? `${requirementLabels[customerPending.status]} · ${customerPending.requirement}` : '各项均有简历证据。'}</p>
           <details className="mt-2"><summary className="cursor-pointer text-sm font-medium text-blue-700">查看客户要求对照</summary>
             <ul className="mt-1 list-disc space-y-1 pl-5">{customers.map(check => <li key={check.requirement}>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { CheckCircle, Loader2, LayoutDashboard, BriefcaseBusiness, History, RefreshCw, Settings as SettingsIcon, Upload } from 'lucide-react'
-import { PendingReviews, RecentCandidates } from './components/WorkbenchOverview'
+import { CheckCircle, Loader2, LayoutDashboard, BriefcaseBusiness, History, Settings as SettingsIcon, Upload } from 'lucide-react'
+import { RecentCandidates } from './components/WorkbenchOverview'
 import { Header } from './components/Header'
 import { JobDescriptionForm } from './components/JobDescriptionForm'
 import { ResumeUpload } from './components/ResumeUpload'
@@ -8,7 +8,6 @@ import { useJobTasks } from './components/JobParseTasks'
 import { AnalysisTasks } from './components/AnalysisTasks'
 import { Settings } from './components/Settings'
 import { HistoryDashboard } from './components/HistoryDashboard'
-import { DataFlywheel } from './components/DataFlywheel'
 import { getSavedJob, listSavedJobs } from './api/client'
 import type {
   JDStructured,
@@ -29,9 +28,8 @@ export default function App() {
     setSummaryRevision(n => n + 1)
   }, [])
   const refreshOverview = useCallback(() => setSummaryRevision(n => n + 1), [])
-  const [flywheelFilter, setFlywheelFilter] = useState('')
   const [step, setStep] = useState<'jd' | 'upload'>('jd')
-  const [tab, setTab] = useState<'resume' | 'job' | 'history' | 'flywheel' | 'settings'>(initialHistoryBatch ? 'history' : 'resume')
+  const [tab, setTab] = useState<'resume' | 'job' | 'history' | 'settings'>(initialHistoryBatch ? 'history' : 'resume')
   const [saved, setSaved] = useState<SavedJobSummary[]>([])
   const [jobFocus, setJobFocus] = useState('')
   const [jobHardGates, setJobHardGates] = useState<string[]>([])
@@ -98,9 +96,9 @@ export default function App() {
       <div className="desk-layout flex-1">
       <nav aria-label="工作台" className="desk-rail border-b bg-white">
         <div className="desk-menu">
-          {([['resume', '分析工作台', LayoutDashboard], ['job', '岗位解析', BriefcaseBusiness], ['history', '历史看板', History], ['flywheel', '数据飞轮', RefreshCw], ['settings', '设置', SettingsIcon]] as const).map(([key, label, Icon]) =>
+          {([['resume', '分析工作台', LayoutDashboard], ['job', '岗位解析', BriefcaseBusiness], ['history', '历史看板', History], ['settings', '设置', SettingsIcon]] as const).map(([key, label, Icon]) =>
             <button key={key} type="button" aria-current={tab === key ? 'page' : undefined}
-              onClick={() => { setFlywheelFilter(''); if (key === 'history') openHistory(); else setTab(key) }}
+              onClick={() => { if (key === 'history') openHistory(); else setTab(key) }}
               className="desk-nav-item"><Icon size={18} aria-hidden="true" />{label}</button>)}
 
 
@@ -130,7 +128,6 @@ export default function App() {
         </div></div>}
         {tab === 'history' && <HistoryDashboard key={historyTarget.revision} initialBatch={historyTarget.batch} revision={summaryRevision} />}
         {tab === 'settings' && <Settings />}
-        {tab === 'flywheel' && <DataFlywheel initialStatus={flywheelFilter} />}
         <div hidden={tab !== 'job'}>
           <JobDescriptionForm newJobRequest={newJobRequest}
             onParsed={handleJDParsed}
@@ -139,7 +136,7 @@ export default function App() {
         </div>
         <div hidden={tab !== 'resume'}>
           <div className="work-page space-y-4 pt-0">
-            <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.52fr)_minmax(0,1fr)]">
+            <div>
               <section className="work-card space-y-3">
                 <div className="desk-card-heading flex justify-between items-center gap-3"><h2 className="work-heading">发起简历分析</h2>
                   <button type="button" onClick={() => { setTab('job'); setNewJobRequest(n => n + 1) }} className="desk-link">＋ 新建岗位</button>
@@ -199,7 +196,6 @@ export default function App() {
                   <button type="button" className="work-button work-primary" disabled>提交分析</button></div>
                 </>}
               </section>
-              {tab === 'resume' && <PendingReviews key={summaryRevision} onOpen={() => { setFlywheelFilter('pending_review'); setTab('flywheel') }} />}
             </div>
             {tab === 'resume' && <RecentCandidates revision={summaryRevision} onHistory={() => openHistory()} onReviewClosed={refreshOverview} />}
           </div>

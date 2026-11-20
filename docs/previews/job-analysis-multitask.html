@@ -1,7 +1,8 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>岗位解析 · 多任务交互预览</title>
 <style>
 :root{font:15px/1.55 Inter,"Microsoft YaHei",sans-serif;color:#1c2940;background:#f6f8fb;--line:#dbe3ee;--sub:#586981;--accent:#4943cf}*{box-sizing:border-box}body{margin:0}button,input,textarea,select{font:inherit}button,select,summary{cursor:pointer}button{background:white;color:#293953;padding:7px 13px;border:1px solid #cbd5e2;border-radius:8px;font-weight:600}button:hover{border-color:#8884d0}button.primary{background:var(--accent);border-color:var(--accent);color:white}button:disabled{opacity:.45;cursor:default}:focus-visible{outline:3px solid #8b91e5;outline-offset:2px}[hidden]{display:none!important}header{height:66px;background:#111b31;display:flex;align-items:center;justify-content:space-between;color:white;padding:0 30px;gap:16px}header strong{display:flex;align-items:center;gap:12px;font-size:19px}header strong span{background:#564ed9;width:34px;height:34px;text-align:center;border-radius:8px}header small{color:#c6d0e0;margin-right:12px}header button{background:#263451;color:white;border-color:#53617b}.layout{display:flex;min-height:calc(100vh - 66px)}nav{flex:0 0 184px;background:white;border-right:1px solid var(--line);padding:22px 12px}nav button{display:block;text-align:left;width:100%;border:0;margin:4px 0;padding:12px 16px;color:var(--sub)}nav [aria-current=page]{color:var(--accent);background:#eeefff;box-shadow:inset 3px 0 var(--accent)}main{width:100%;max-width:1220px;min-width:0;padding:32px clamp(20px,5vw,78px)}h1,h2,h3,p{margin:0}h1{font-size:29px;letter-spacing:-.7px}h2{font-size:19px}h3{font-size:16px}small,.muted{color:var(--sub)}.muted{font-size:14px}.card,dialog,.panel{background:white;border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 8px #24334a08;padding:20px 23px}.card{margin-top:16px}.line,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.line{justify-content:space-between}.actions{margin-top:15px}.entry{padding:13px 0;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:14px}.entry:first-child{border-top:0}.entry small{display:block}.intro{margin:5px 0 21px}.hint{color:#34456a;background:#f0f3ff;border:1px solid #d7ddfa;border-radius:9px;padding:10px 14px;margin-bottom:16px}.hint button{margin-left:10px}.hint p{display:inline}label.field{display:grid;gap:6px;font-weight:600;margin-top:13px}textarea,select{width:100%;border:1px solid #becbdb;border-radius:7px;padding:8px 10px;color:inherit;background:white}textarea{resize:vertical}dialog{width:min(570px,94vw);padding:23px;max-height:90vh;overflow:auto}dialog::backdrop{background:#15243b66}.panel{position:absolute;z-index:3;right:24px;top:61px;width:min(430px,92vw);max-height:76vh;overflow:auto;box-shadow:0 10px 38px #18263b30}.panel .line{margin-bottom:12px}.panel .entry button{white-space:nowrap}blockquote{padding:9px 13px;background:#f6f8fb;border-left:3px solid #959fd0;margin:8px 0;font-size:14px}.review-section{margin-top:15px}summary{font-weight:600;color:var(--accent)}.formnote{color:#17735d}.taskstate{font-size:13px;color:#433eab;font-weight:600}.key{font-weight:600}.instructions{margin:12px 0;color:var(--sub);font-size:13px}table{width:100%;border-collapse:collapse}th,td{padding:12px 5px;text-align:left;border-bottom:1px solid var(--line)}th{font-size:13px;color:var(--sub)}footer{margin-top:24px;color:var(--sub);font-size:12px}
+#proposals{margin:10px 0;background:#f3f5fc;padding:12px;border-radius:8px}#review h3{margin-top:12px}#review .field textarea{min-height:82px}#scoreStatus{margin-top:10px}#resolve{max-width:100%}#review{width:min(650px,94vw)}
 </style></head><body>
 <header><strong><span aria-hidden="true">▤</span>简历分析 Agent</strong><div><small>桌面交互预览</small><button id="taskButton" aria-controls="panel" aria-expanded="false">分析任务</button></div></header>
 <section class="panel" id="panel" hidden aria-label="分析任务"><div class="line"><h2>分析任务</h2><button id="closePanel">关闭</button></div><div id="taskList"></div></section>
@@ -24,14 +25,23 @@
 <p id="reviewName" class="muted"></p><section class="review-section"><h3>需要你确认</h3><blockquote id="quote"></blockquote>
 <label class="field" id="ask"><span></span><select id="resolve"></select></label></section>
 <details class="review-section"><summary>查看职责、必备条件与原文</summary><p id="duties"></p><p id="required"></p><blockquote id="original"></blockquote></details>
+<div class="review-section">
+  <p id="choiceStatus" class="formnote" role="status"></p>
+  <h3>自动初筛</h3>
+  <label class="field">初筛条件（每行一条）<textarea id="conditions" rows="3"></textarea></label>
+  <div class="line"><small id="screenStatus" role="status"></small><button id="regenerate">重新生成建议</button></div>
+  <section id="proposals" hidden><strong>可补充的条件</strong><div id="proposalList"></div><button id="apply">添加所选条件</button></section>
+</div>
 <details class="review-section"><summary>查看建议评分表</summary><p id="rubric"></p></details>
+<div class="line"><small id="scoreStatus" role="status"></small><button id="retryScore" hidden>重试更新</button></div>
+<details class="instructions"><summary>演示更新失败</summary><label><input type="checkbox" id="failScore"> 下一次评分表更新失败</label></details>
 <div class="actions"><button class="primary" id="confirm" disabled>确认并保存岗位</button></div></dialog>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
 const samples={
- app:{name:'智能体应用开发工程师',text:'使用 Python 开发智能体应用，能独立完成服务发布。熟悉 RAG，有上线案例者优先。',duty:'开发并发布智能体应用',required:'Python 开发、独立发布',quote:'熟悉 RAG，有上线案例者优先。',question:'RAG 上线案例应如何用于筛选？',options:['作为加分项','列为必备条件'],rubric:'应用开发 40 分 · 独立交付 40 分 · 质量验证 20 分'},
- data:{name:'数据开发工程师',text:'使用 SQL 和 Python 建设数据管道，负责数据质量核验。有实时计算经验更佳。',duty:'建设数据管道并核验数据质量',required:'SQL、Python',quote:'有实时计算经验更佳。',question:'实时计算经验应如何用于筛选？',options:['作为加分项','列为必备条件'],rubric:'数据开发 50 分 · 质量核验 30 分 · 运维 20 分'}
+ app:{name:'智能体应用开发工程师',text:'使用 Python 开发智能体应用，能独立完成服务发布。岗位概览写明工作经验 1–3 年；任职要求写明 2 年以上后端或全栈开发经验。',duty:'开发并发布智能体应用',required:'Python 开发、独立发布',quote:'岗位概览写明工作经验 1–3 年；任职要求写明 2 年以上后端或全栈开发经验。',question:'该岗位要求的工作经验年限应如何理解？',options:['1–3 年','2 年以上后端或全栈开发经验'],defaults:['具备 Python 开发经验','能够独立完成服务发布'],rubric:'应用开发 40 分 · 独立交付 40 分 · 质量验证 20 分'},
+ data:{name:'数据开发工程师',text:'使用 SQL 和 Python 建设数据管道，负责数据质量核验。有实时计算经验更佳。',duty:'建设数据管道并核验数据质量',required:'SQL、Python',quote:'有实时计算经验更佳。',defaults:['能使用 SQL 和 Python 建设数据管道'],question:'实时计算经验应如何用于筛选？',options:['作为加分项','列为必备条件'],rubric:'数据开发 50 分 · 质量核验 30 分 · 运维 20 分'}
 };
 const tasks=[], ready=()=>tasks.filter(t=>t.state==='待审查'), running=()=>tasks.filter(t=>t.state==='解析中');
 let active=null, page='jobs', noteDirty=false, noticeKind='';
@@ -69,25 +79,26 @@ function draw(){
    list.append(row);
  }
  const saved=tasks.filter(t=>t.state==='已保存');
- if(saved.length){$('savedList').replaceChildren(...Object.keys(samples).flatMap(id=>{const t=saved.filter(x=>x.id===id).at(-1);if(!t)return [];const item=document.createElement('div');item.className='entry';item.innerHTML='<div><strong>'+samples[id].name+'</strong><small>'+samples[id].question+' '+t.answer+'</small></div><span class="formnote">已保存</span>';return [item]}))}
+ if(saved.length){$('savedList').replaceChildren(...Object.keys(samples).flatMap(id=>{const t=saved.filter(x=>x.id===id).at(-1);if(!t)return [];const item=document.createElement('div');item.className='entry';item.innerHTML='<div><strong>'+samples[id].name+'</strong><small>'+samples[id].question+' '+t.answer+'</small></div><span class="formnote">已保存</span>';const details=document.createElement('details'),head=document.createElement('summary'),body=document.createElement('p');
+ head.textContent='查看已保存条件';body.style.whiteSpace='pre-line';body.textContent=t.conditions||'未设置初筛条件';details.append(head,body);item.firstElementChild.append(details);return [item]}))}
  setUpEditor();
 }
 function openReview(t){
  if(!t||t.state!=='待审查'||$('review').open)return;
  closePanel();active=t;const s=samples[t.id];$('reviewName').textContent=s.name;$('quote').textContent=s.quote;$('ask').firstElementChild.textContent=s.question;
  $('resolve').replaceChildren(new Option('请选择处理方式',''),...s.options.map(x=>new Option(x,x)));
- $('resolve').value=t.answer||'';$('confirm').disabled=!t.answer;$('duties').textContent='主要职责 · '+s.duty;$('required').textContent='必备条件 · '+s.required;$('original').textContent=s.text;$('rubric').textContent=s.rubric;
- $('review').querySelectorAll('details').forEach(d=>d.open=false);$('review').showModal();
+ $('resolve').options[0].disabled=true;$('resolve').value=t.answer||'';$('failScore').checked=false;$('confirm').disabled=!t.answer;$('duties').textContent='主要职责 · '+s.duty;$('required').textContent='必备条件 · '+s.required;$('original').textContent=s.text;$('rubric').textContent=s.rubric;
+ $('review').querySelectorAll('details').forEach(d=>d.open=false);updatePanel(t);$('review').showModal();
 }
 function complete(group){
- group.forEach(t=>t.state='待审查');const busy=$('editor').open||$('review').open||!$('panel').hidden||(page==='history'&&!$('noteEditor').hidden&&(noteDirty||$('noteEditor').contains(document.activeElement)));
+ group.forEach(t=>{t.state='待审查';generateConditions(t)});const busy=$('editor').open||$('review').open||!$('panel').hidden||(page==='history'&&!$('noteEditor').hidden&&(noteDirty||$('noteEditor').contains(document.activeElement)));
  draw();availableNotice();
  if(group.length===1&&ready().length===1&&!busy&&!document.hidden)openReview(group[0]);
 }
 function submit(){
  if($('submit').disabled)return;
  const ids=$('sample').value==='both'?Object.keys(samples):[$('sample').value];
- const group=ids.map(id=>({id,state:'解析中',answer:''}));tasks.push(...group);$('editor').close();draw();
+ const group=ids.map(newTask);tasks.push(...group);$('editor').close();draw();
  notify('submitted','已提交 '+group.map(t=>samples[t.id].name).join('、')+'，正在解析。','去历史看板');availableNotice();setTimeout(()=>complete(group),15000);
 }
 document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>navigate(b.dataset.page));
@@ -96,9 +107,85 @@ $('sample').onchange=setUpEditor;$('submit').onclick=submit;
 $('noticeAction').onclick=()=>noticeKind==='review'?openReview(ready()[0]):navigate('history');
 $('taskButton').onclick=()=>{if(!$('panel').hidden){closePanel();return}$('panel').hidden=false;$('taskButton').setAttribute('aria-expanded','true')};$('closePanel').onclick=()=>{closePanel();$('taskButton').focus()};
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('panel').hidden){closePanel();$('taskButton').focus()}});
-$('resolve').onchange=()=>{active.answer=$('resolve').value;$('confirm').disabled=!active.answer};
+function newTask(id){
+ return {id,state:'解析中',answer:'',conditions:'',edited:false,screenVersion:0,scoreVersion:0,scoreState:'等待确认',rubricAnswer:'',proposals:[],screenStatus:'',autoRule:''};
+}
+function ruleFor(t){
+ if(!t.answer)return '';
+ if(t.id==='app')return '工作经验：'+t.answer;
+ return t.answer==='列为必备条件'?'具有实时计算经验':'';
+}
+function lines(value){return value.split('\n').map(line=>line.trim()).filter(Boolean)}
+function updatePanel(t){
+ if(active!==t)return;
+ if($('conditions').value!==t.conditions)$('conditions').value=t.conditions;
+ $('choiceStatus').textContent=t.answer?'本次已选：'+t.answer:'';
+ $('scoreStatus').textContent=t.scoreState==='已更新'?'评分表已按「'+t.rubricAnswer+'」更新':t.scoreState;
+ $('rubric').textContent=samples[t.id].rubric+(t.rubricAnswer?'。适用要求：'+t.rubricAnswer:'。初始建议，等待确认岗位要求。');
+ $('screenStatus').textContent=t.screenStatus;
+ $('retryScore').hidden=t.scoreState!=='更新失败，选择和手填内容已保留。';
+ $('confirm').disabled=!t.answer||t.scoreState!=='已更新'||t.rubricAnswer!==t.answer||t.screenBusy;
+ $('proposals').hidden=!t.proposals.length;
+ const list=$('proposalList'),key=JSON.stringify([t.id,t.screenVersion,t.proposals]);
+ if(list.dataset.key===key)return;
+ list.dataset.key=key;list.replaceChildren(...t.proposals.map(rule=>{
+   const label=document.createElement('label'),box=document.createElement('input');
+   box.type='checkbox';box.value=rule;label.style.display='block';label.append(box,' '+rule);return label;
+ }));
+}
+function generateConditions(t){
+ const version=++t.screenVersion;
+ t.screenBusy=true;t.proposals=[];t.screenStatus='正在生成默认条件，可直接填写。';updatePanel(t);
+ const nextRule=ruleFor(t),suggestions=[...samples[t.id].defaults,...(nextRule?[nextRule]:[])];
+ setTimeout(()=>{
+   if(version!==t.screenVersion)return;
+   t.screenBusy=false;
+   if(t.edited){
+     t.proposals=suggestions.filter(rule=>!lines(t.conditions).includes(rule));
+     t.screenStatus=t.proposals.length?'已保留手填内容，可选择补充建议。':'当前条件已保留。';
+   }else{
+     t.conditions=suggestions.join('\n');t.autoRule=nextRule;
+     t.screenStatus=t.answer?'已按当前岗位要求生成，可修改。':'已生成明确条件，歧义项待确认。';
+   }
+   updatePanel(t);
+ },1600);
+}
+function updateScore(t,fail){
+ const version=++t.scoreVersion,answer=t.answer;
+ t.scoreState='正在按已确认要求更新评分表，可继续审查。';updatePanel(t);
+ setTimeout(()=>{
+   if(version!==t.scoreVersion)return;
+   if(fail)t.scoreState='更新失败，选择和手填内容已保留。';
+   else {t.rubricAnswer=answer;t.scoreState='已更新'}
+   updatePanel(t);
+ },answer===samples[t.id].options[0]?2600:1150);
+}
+$('conditions').oninput=()=>{active.conditions=$('conditions').value;active.edited=true};
+$('regenerate').onclick=()=>generateConditions(active);
+$('apply').onclick=()=>{
+ const t=active,chosen=[...$('proposalList').querySelectorAll('input:checked')].map(box=>box.value);
+ if(!chosen.length)return;
+ const result=lines(t.conditions);
+ for(const rule of chosen)if(!result.includes(rule))result.push(rule);
+ t.conditions=result.join('\n');t.edited=true;t.proposals=t.proposals.filter(rule=>!chosen.includes(rule));
+ if(chosen.includes(ruleFor(t)))t.autoRule=ruleFor(t);
+ t.screenStatus='所选条件已添加。';updatePanel(t);
+};
+function startScoreUpdate(){
+ const fail=$('failScore').checked;$('failScore').checked=false;updateScore(active,fail);
+}
+$('retryScore').onclick=startScoreUpdate;
+$('resolve').onchange=()=>{
+ const t=active;t.answer=$('resolve').value;
+ if(!t.answer)return;
+ // Withdraw only the exact condition previously supplied by the generator.
+ if(t.autoRule && t.autoRule!==ruleFor(t)){
+   t.conditions=t.conditions.split('\n').filter(line=>line.trim()!==t.autoRule).join('\n');t.autoRule='';
+ }
+ generateConditions(t);startScoreUpdate();
+};
 $('later').onclick=()=>$('review').close();$('review').addEventListener('close',()=>{active=null;availableNotice()});
-$('confirm').onclick=()=>{if(!active||!active.answer)return;active.state='已保存';const name=samples[active.id].name;$('review').close();draw();notify('saved','岗位「'+name+'」已保存。');availableNotice()};
+$('confirm').onclick=()=>{if(!active||$('confirm').disabled)return;active.state='已保存';const name=samples[active.id].name;$('review').close();draw();notify('saved','岗位「'+name+'」已保存。');availableNotice()};
 $('openNote').onclick=()=>{$('noteEditor').hidden=false;$('note').focus()};$('foldNote').onclick=()=>{$('noteEditor').hidden=true;$('openNote').focus()};
 $('note').oninput=()=>{noteDirty=true;$('noteStatus').textContent='尚未保存'};
 $('saveNote').onclick=()=>{if(!$('note').value.trim()){$('noteStatus').textContent='请先填写面试记录。';$('note').focus();return}noteDirty=false;$('noteEditor').hidden=true;$('openNote').textContent='查看或编辑面试记录';$('noteStatus').textContent='已保存';if(!ready().length)notify('note','林澈的面试记录已保存。');else availableNotice()};

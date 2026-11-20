@@ -306,8 +306,13 @@ def html_report(candidate: CandidateResult, theme: str, role: str = "", preview_
         initial = current.initial_score if current.initial_score is not None else "—"
         confirmation = f'<p>已确认复评 {initial} → {current.current_score} 分。确认时间 {escape(current.confirmed_at)}。分项原文保留初评依据。</p>'
     reason = current.reason if current and current.reason else f"{points[1]} {points[2]}"
-    job_card = (f'<article class="match-card"><h3>岗位匹配</h3><strong>{escape(match_metric)}</strong>'
-                f'<p>{escape(reason)}</p>{confirmation}</article>')
+    items = "".join(f'<li><strong>{escape(point.title)}</strong><div>{escape(point.detail)}</div></li>'
+                    for point in current.match_points) if current else ""
+    explanation = f'<ol class="match-points">{items}</ol>' if items else f'<p>{escape(reason)}</p>'
+    cutoff = (f'<span class="cutoff">不匹配线 {current.mismatch_below} 分</span>'
+              if current and current.mismatch_below is not None else "")
+    job_card = (f'<article class="match-card job-match"><h3>岗位匹配</h3><header><strong>{escape(match_metric)}</strong>'
+                f'{cutoff}</header>{explanation}{confirmation}</article>')
     customer_card = ""
     customer_checks = analysis.customer_checks
     if customer_checks:
@@ -387,6 +392,9 @@ summary{cursor:pointer;font-weight:650;color:#22675b}summary:focus-visible{outli
 .match-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:10px}
 .match-card{min-width:0;padding:11px 13px;border:1px solid #dce5e4;background:#f5f8f7;border-radius:11px}
 .match-card>strong{display:block;margin:3px 0;font-size:21px;color:#184f46;font-variant-numeric:tabular-nums}.match-card p{font-size:14px;color:#39534e}
+.job-match header{display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}.job-match header strong{font-size:26px;color:#184f46}
+.cutoff{font-size:16px;color:#506660}.match-points{padding-left:1.65em;margin:14px 0 0;font-size:18px;line-height:1.55}
+.match-points li+li{margin-top:12px}.match-points li::marker{font-weight:700}.job-match>p{font-size:18px}
 .first-question{font-size:17px;line-height:1.5;font-weight:650;color:#283c41}
 .follow-ups{list-style:none;margin:10px 0 0;padding:0 0 0 12px;border-left:2px solid #a7d3c4}
 .follow-ups li+li,.context p{margin-top:5px}.follow-ups strong,.follow-ups span{font-size:12px;margin-right:7px;color:#37675e}
@@ -432,6 +440,17 @@ def word_report(candidate: CandidateResult, theme: str, role: str = "",
         doc.add_paragraph(SCORE_NOTE)
     else:
         doc.add_paragraph(_xml_text(" · ".join(part for part in (role, theme, rating) if part)))
+    if current and current.reason:
+        doc.add_heading("匹配结论", 2)
+        if current.mismatch_below is not None:
+            doc.add_paragraph(f"不匹配线 {current.mismatch_below} 分")
+        if current.match_points:
+            for number, point in enumerate(current.match_points, 1):
+                line = doc.add_paragraph()
+                line.add_run(_xml_text(f"{number}. {point.title}")).bold = True
+                line.add_run(_xml_text("\n" + point.detail)).font.size = Pt(14)
+        else:
+            doc.add_paragraph(_xml_text(current.reason))
     if current and current.confirmed_at and current.current_score is not None:
         initial = current.initial_score if current.initial_score is not None else "—"
         doc.add_paragraph(_xml_text(f"已确认复评 {initial} → {current.current_score} 分。确认时间 {current.confirmed_at}。"))

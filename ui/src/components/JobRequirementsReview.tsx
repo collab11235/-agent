@@ -5,10 +5,11 @@ interface Props {
   text: string
   job: JDStructured
   busy?: boolean
-  onConfirm?: (index: number, choice: string) => Promise<boolean>
+  onConfirm?: (index: number, choice: string) => boolean
+  onEditingChange?: (editing: boolean) => void
 }
 
-export function JobRequirementsReview({ text, job, busy, onConfirm }: Props) {
+export function JobRequirementsReview({ text, job, busy, onConfirm, onEditingChange }: Props) {
   const [selected, setSelected] = useState<string[]>([])
   const [editing, setEditing] = useState<number | null>(null)
   const [draft, setDraft] = useState('')
@@ -40,8 +41,13 @@ export function JobRequirementsReview({ text, job, busy, onConfirm }: Props) {
   let offset = 0
   function openChoice(index: number, conflict: JobConflict) {
     setEditing(index)
+    onEditingChange?.(true)
     setDraft(conflict.selected ?? '')
-    locate(conflict.quotes)
+  }
+  function finishChoice() {
+    setEditing(null)
+    setDraft('')
+    onEditingChange?.(false)
   }
   return <div className="space-y-4">
     <div className="grid items-start gap-4 lg:grid-cols-[1.1fr_1fr]">
@@ -73,7 +79,7 @@ export function JobRequirementsReview({ text, job, busy, onConfirm }: Props) {
         </div>
       </section>
     </div>
-    {conflicts.map((conflict, index) => <section key={index} className={'work-card space-y-2 ' + (conflict.selected ? '!border-emerald-200' : '!border-amber-300 !bg-amber-50/50')}>
+    {conflicts.map((conflict, index) => <section key={index} data-review-question={index} className={'work-card space-y-2 ' + (conflict.selected ? '!border-emerald-200' : '!border-amber-300 !bg-amber-50/50')}>
       <div className="flex justify-between gap-3"><h4 className="font-semibold">{conflict.question}</h4><span className="work-muted shrink-0">{conflict.selected ? '已确认' : '待确认'}</span></div>
       {conflict.selected && editing !== index
         ? <div className="flex flex-wrap items-center gap-2 text-sm"><span>已采用：{conflict.selected}</span>
@@ -81,10 +87,10 @@ export function JobRequirementsReview({ text, job, busy, onConfirm }: Props) {
           {onConfirm && <button className="history-action" disabled={busy} onClick={() => openChoice(index,conflict)}>修改选择</button>}</div>
         : <fieldset disabled={busy || !onConfirm} className="space-y-2">
           {conflict.quotes.map(quote => <label key={quote} className="flex items-baseline gap-2 text-sm"><input type="radio" name={'conflict-'+index}
-            checked={editing === index && draft === quote} onChange={() => { setEditing(index); setDraft(quote); locate(conflict.quotes) }} />{quote}</label>)}
+            checked={editing === index && draft === quote} onChange={() => { setEditing(index); setDraft(quote); onEditingChange?.(true) }} />{quote}</label>)}
           {onConfirm && <div className="flex items-center gap-2"><button className="work-button work-primary" disabled={editing !== index || !draft}
-            onClick={async () => { if (await onConfirm(index,draft)) { setEditing(null); setDraft('') } }}>{busy ? '正在更新…' : '确认要求'}</button>
-            {conflict.selected && <button className="work-button" onClick={() => setEditing(null)}>取消修改</button>}</div>}
+            onClick={() => { if (onConfirm(index,draft)) finishChoice() }}>{busy ? '正在更新…' : '确认要求'}</button>
+            {conflict.selected && <button className="work-button" onClick={finishChoice}>取消修改</button>}</div>}
         </fieldset>}
     </section>)}
   </div>

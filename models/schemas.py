@@ -289,7 +289,14 @@ class ScoreLines(BaseModel):
         return self
 
 
+class MatchPoint(BaseModel):
+    title: str
+    detail: str
+
+
 class CandidateOutcome(BaseModel):
+    match_points: list[MatchPoint] = Field(default_factory=list)
+    mismatch_below: int | None = None
     initial_score: int | None = None
     current_score: int | None = None
     confirmed_at: str | None = None

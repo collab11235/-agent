@@ -6,8 +6,8 @@ const BASE = import.meta.env.VITE_API_URL || ''
 
 export const api = axios.create({ baseURL: BASE })
 
-export async function parseJD(jdText: string, conflicts?: JDStructured['conflicts']) {
-  const res = await api.post('/api/jobs/parse', { jd_text: jdText, conflicts })
+export async function parseJD(jdText: string, conflicts?: JDStructured['conflicts'], signal?: AbortSignal) {
+  const res = await api.post('/api/jobs/parse', { jd_text: jdText, conflicts }, { signal, timeout: 190000 })
   return res.data as { jd_id: string; structured: JDStructured; scoring_schema: ScoringSchema; summary: string }
 }
 

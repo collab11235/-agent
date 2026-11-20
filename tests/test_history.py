@@ -175,6 +175,36 @@ def test_history_reports_download_saved_selection(monkeypatch):
                 assert archive.read("01-模拟简历.pdf") == pdf_content
 
 
+def test_zip_preserves_word_original_with_or_without_report(monkeypatch):
+    batch_id, ready, skipped = uuid4(), uuid4(), uuid4()
+    original = io.BytesIO()
+    document = Document()
+    document.add_paragraph("Original resume, not a report")
+    document.save(original)
+    candidates = [
+        {"candidate_id": str(cid), "file_name": "同名.docx", "name": "同名", "has_original_docx": True,
+         "analysis": {"fit_score": 72, "explanation": [], "report": {"summary": "Saved analysis"}} if cid == ready else None}
+        for cid in (ready, skipped)
+    ]
+    batch = {"id": str(batch_id), "theme": "General", "role": "Engineer", "candidates": candidates}
+    monkeypatch.setattr(get_settings(), "DATABASE_URL", "postgresql://unused")
+    monkeypatch.setattr(history, "get_batch", lambda key: batch)
+    monkeypatch.setattr(history, "get_original_resume", lambda key, cid: ("同名.docx", original.getvalue()))
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as client:
+        result = client.post("/api/history/candidate-reports", json={
+            "candidates": [{"batch_id": str(batch_id), "candidate_id": str(cid)} for cid in (ready, skipped)],
+            "formats": ["docx", "original_docx"],
+        })
+        assert result.status_code == 200
+        with ZipFile(io.BytesIO(result.content)) as archive:
+            assert len(archive.namelist()) == 3
+            assert archive.read("01-同名.docx") != original.getvalue()
+            for name in ("原始简历/01-同名.docx", "原始简历/02-同名.docx"):
+                assert archive.read(name) == original.getvalue()
+
+
 def test_history_original_pdf_preview_and_download(monkeypatch):
     batch_id, candidate_id = uuid4(), uuid4()
     content = b"%PDF-1.7\nsynthetic test bytes"
