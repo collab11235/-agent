@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>岗位解析 · 多任务交互预览</title>
+<style>
+:root{font:15px/1.55 Inter,"Microsoft YaHei",sans-serif;color:#1c2940;background:#f6f8fb;--line:#dbe3ee;--sub:#586981;--accent:#4943cf}*{box-sizing:border-box}body{margin:0}button,input,textarea,select{font:inherit}button,select,summary{cursor:pointer}button{background:white;color:#293953;padding:7px 13px;border:1px solid #cbd5e2;border-radius:8px;font-weight:600}button:hover{border-color:#8884d0}button.primary{background:var(--accent);border-color:var(--accent);color:white}button:disabled{opacity:.45;cursor:default}:focus-visible{outline:3px solid #8b91e5;outline-offset:2px}[hidden]{display:none!important}header{height:66px;background:#111b31;display:flex;align-items:center;justify-content:space-between;color:white;padding:0 30px;gap:16px}header strong{display:flex;align-items:center;gap:12px;font-size:19px}header strong span{background:#564ed9;width:34px;height:34px;text-align:center;border-radius:8px}header small{color:#c6d0e0;margin-right:12px}header button{background:#263451;color:white;border-color:#53617b}.layout{display:flex;min-height:calc(100vh - 66px)}nav{flex:0 0 184px;background:white;border-right:1px solid var(--line);padding:22px 12px}nav button{display:block;text-align:left;width:100%;border:0;margin:4px 0;padding:12px 16px;color:var(--sub)}nav [aria-current=page]{color:var(--accent);background:#eeefff;box-shadow:inset 3px 0 var(--accent)}main{width:100%;max-width:1220px;min-width:0;padding:32px clamp(20px,5vw,78px)}h1,h2,h3,p{margin:0}h1{font-size:29px;letter-spacing:-.7px}h2{font-size:19px}h3{font-size:16px}small,.muted{color:var(--sub)}.muted{font-size:14px}.card,dialog,.panel{background:white;border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 8px #24334a08;padding:20px 23px}.card{margin-top:16px}.line,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.line{justify-content:space-between}.actions{margin-top:15px}.entry{padding:13px 0;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:14px}.entry:first-child{border-top:0}.entry small{display:block}.intro{margin:5px 0 21px}.hint{color:#34456a;background:#f0f3ff;border:1px solid #d7ddfa;border-radius:9px;padding:10px 14px;margin-bottom:16px}.hint button{margin-left:10px}.hint p{display:inline}label.field{display:grid;gap:6px;font-weight:600;margin-top:13px}textarea,select{width:100%;border:1px solid #becbdb;border-radius:7px;padding:8px 10px;color:inherit;background:white}textarea{resize:vertical}dialog{width:min(570px,94vw);padding:23px;max-height:90vh;overflow:auto}dialog::backdrop{background:#15243b66}.panel{position:absolute;z-index:3;right:24px;top:61px;width:min(430px,92vw);max-height:76vh;overflow:auto;box-shadow:0 10px 38px #18263b30}.panel .line{margin-bottom:12px}.panel .entry button{white-space:nowrap}blockquote{padding:9px 13px;background:#f6f8fb;border-left:3px solid #959fd0;margin:8px 0;font-size:14px}.review-section{margin-top:15px}summary{font-weight:600;color:var(--accent)}.formnote{color:#17735d}.taskstate{font-size:13px;color:#433eab;font-weight:600}.key{font-weight:600}.instructions{margin:12px 0;color:var(--sub);font-size:13px}table{width:100%;border-collapse:collapse}th,td{padding:12px 5px;text-align:left;border-bottom:1px solid var(--line)}th{font-size:13px;color:var(--sub)}footer{margin-top:24px;color:var(--sub);font-size:12px}
+</style></head><body>
+<header><strong><span aria-hidden="true">▤</span>简历分析 Agent</strong><div><small>桌面交互预览</small><button id="taskButton" aria-controls="panel" aria-expanded="false">分析任务</button></div></header>
+<section class="panel" id="panel" hidden aria-label="分析任务"><div class="line"><h2>分析任务</h2><button id="closePanel">关闭</button></div><div id="taskList"></div></section>
+<div class="layout"><nav aria-label="工作台导航"><button data-page="jobs" aria-current="page">岗位解析</button><button data-page="history">历史看板</button></nav>
+<main><div id="notice" class="hint" hidden><p id="noticeText" role="status"></p><button id="noticeAction" hidden></button></div>
+<section id="jobs"><h1>岗位解析</h1><p class="muted intro">提交岗位描述，审查模型提取的要求和评分建议。</p>
+<div class="card line"><div><h2>新建岗位</h2><p class="muted">解析等待期间，可继续查看候选人或填写面试记录。</p></div><button id="newJob" class="primary">新建岗位</button></div>
+<div class="card"><h2>已保存岗位</h2><div id="savedList"><p class="instructions">审查并确认后，岗位会出现在这里。</p></div></div></section>
+<section id="history" hidden><h1>历史看板</h1><p class="muted intro">智能体应用开发工程师 · 候选人名单</p>
+<div class="card"><table><thead><tr><th>候选人</th><th>简历初评</th><th>操作</th></tr></thead><tbody><tr><td>林澈</td><td>82 分</td><td><button id="openNote">填写面试记录</button></td></tr></tbody></table></div>
+<section id="noteEditor" class="card" hidden><div class="line"><h2>林澈 · 面试记录</h2><button id="foldNote">收起</button></div>
+<label class="field">面试问答<textarea id="note" rows="5" placeholder="例如：候选人如何验证回滚后服务已恢复？"></textarea></label>
+<div class="actions"><button id="saveNote" class="primary">保存面试记录</button><span id="noteStatus" class="formnote" role="status"></span></div></section></section>
+<footer>虚构岗位与候选人 · 本页模拟约 15 秒的解析等待，刷新会重置示例。</footer></main></div>
+<dialog id="editor" aria-labelledby="newTitle"><div class="line"><h2 id="newTitle">新建岗位</h2><button id="cancelJob">关闭</button></div>
+<label class="field">岗位示例<select id="sample"><option value="app">智能体应用开发工程师</option><option value="data">数据开发工程师</option><option value="both">批量解析这两个岗位</option></select></label>
+<div class="review-section"><h3>岗位原文</h3><div id="source"></div></div>
+<div class="actions"><button class="primary" id="submit">提交解析</button><span class="muted" id="submitHint"></span></div></dialog>
+<dialog id="review" aria-labelledby="reviewTitle"><div class="line"><h2 id="reviewTitle">岗位解析审查</h2><button id="later">稍后审查</button></div>
+<p id="reviewName" class="muted"></p><section class="review-section"><h3>需要你确认</h3><blockquote id="quote"></blockquote>
+<label class="field" id="ask"><span></span><select id="resolve"></select></label></section>
+<details class="review-section"><summary>查看职责、必备条件与原文</summary><p id="duties"></p><p id="required"></p><blockquote id="original"></blockquote></details>
+<details class="review-section"><summary>查看建议评分表</summary><p id="rubric"></p></details>
+<div class="actions"><button class="primary" id="confirm" disabled>确认并保存岗位</button></div></dialog>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const samples={
+ app:{name:'智能体应用开发工程师',text:'使用 Python 开发智能体应用，能独立完成服务发布。熟悉 RAG，有上线案例者优先。',duty:'开发并发布智能体应用',required:'Python 开发、独立发布',quote:'熟悉 RAG，有上线案例者优先。',question:'RAG 上线案例应如何用于筛选？',options:['作为加分项','列为必备条件'],rubric:'应用开发 40 分 · 独立交付 40 分 · 质量验证 20 分'},
+ data:{name:'数据开发工程师',text:'使用 SQL 和 Python 建设数据管道，负责数据质量核验。有实时计算经验更佳。',duty:'建设数据管道并核验数据质量',required:'SQL、Python',quote:'有实时计算经验更佳。',question:'实时计算经验应如何用于筛选？',options:['作为加分项','列为必备条件'],rubric:'数据开发 50 分 · 质量核验 30 分 · 运维 20 分'}
+};
+const tasks=[], ready=()=>tasks.filter(t=>t.state==='待审查'), running=()=>tasks.filter(t=>t.state==='解析中');
+let active=null, page='jobs', noteDirty=false, noticeKind='';
+function notify(kind,text,action=''){
+ noticeKind=kind;$('noticeText').textContent=text;$('noticeAction').textContent=action;$('noticeAction').hidden=!action;$('notice').hidden=!text;
+}
+function availableNotice(){
+ const n=ready().length;
+ if(n)notify('review',n===1?samples[ready()[0].id].name+'解析完成，等待审查。':n+' 个岗位解析完成，等待审查。','去审查');
+ else if(noticeKind==='review')notify('','','');
+}
+function navigate(next){
+ page=next;
+ for(const id of ['jobs','history'])$(id).hidden=id!==next;
+ document.querySelectorAll('[data-page]').forEach(b=>{if(b.dataset.page===next)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
+ closePanel();
+ if(noticeKind==='submitted'&&page==='history')notify('','','');
+ availableNotice();
+}
+function closePanel(){$('panel').hidden=true;$('taskButton').setAttribute('aria-expanded','false')}
+function setUpEditor(){
+ const ids=$('sample').value==='both'?Object.keys(samples):[$('sample').value];
+ $('source').replaceChildren(...ids.map(id=>{const quote=document.createElement('blockquote');quote.textContent=samples[id].text;return quote}));
+ const duplicate=ids.some(id=>tasks.some(t=>t.id===id&&t.state!=='已保存'));
+ $('submit').disabled=duplicate;$('submitHint').textContent=duplicate?'该示例已有任务，可在「分析任务」查看。':'';
+}
+function draw(){
+ $('taskButton').textContent=['分析任务',running().length?running().length+' 解析中':'',ready().length?ready().length+' 待审查':''].filter(Boolean).join(' · ');
+ const list=$('taskList');list.replaceChildren();
+ if(!tasks.length)list.textContent='暂无岗位解析任务。';
+ for(const t of [...tasks].reverse()){
+   const row=document.createElement('div');row.className='entry';
+   const text=document.createElement('div');text.innerHTML='<strong>'+samples[t.id].name+'</strong><small class="taskstate">'+t.state+'</small>';row.append(text);
+   if(t.state==='待审查'){const b=document.createElement('button');b.textContent='去审查';b.onclick=()=>openReview(t);row.append(b)}
+   list.append(row);
+ }
+ const saved=tasks.filter(t=>t.state==='已保存');
+ if(saved.length){$('savedList').replaceChildren(...Object.keys(samples).flatMap(id=>{const t=saved.filter(x=>x.id===id).at(-1);if(!t)return [];const item=document.createElement('div');item.className='entry';item.innerHTML='<div><strong>'+samples[id].name+'</strong><small>'+samples[id].question+' '+t.answer+'</small></div><span class="formnote">已保存</span>';return [item]}))}
+ setUpEditor();
+}
+function openReview(t){
+ if(!t||t.state!=='待审查'||$('review').open)return;
+ closePanel();active=t;const s=samples[t.id];$('reviewName').textContent=s.name;$('quote').textContent=s.quote;$('ask').firstElementChild.textContent=s.question;
+ $('resolve').replaceChildren(new Option('请选择处理方式',''),...s.options.map(x=>new Option(x,x)));
+ $('resolve').value=t.answer||'';$('confirm').disabled=!t.answer;$('duties').textContent='主要职责 · '+s.duty;$('required').textContent='必备条件 · '+s.required;$('original').textContent=s.text;$('rubric').textContent=s.rubric;
+ $('review').querySelectorAll('details').forEach(d=>d.open=false);$('review').showModal();
+}
+function complete(group){
+ group.forEach(t=>t.state='待审查');const busy=$('editor').open||$('review').open||!$('panel').hidden||(page==='history'&&!$('noteEditor').hidden&&(noteDirty||$('noteEditor').contains(document.activeElement)));
+ draw();availableNotice();
+ if(group.length===1&&ready().length===1&&!busy&&!document.hidden)openReview(group[0]);
+}
+function submit(){
+ if($('submit').disabled)return;
+ const ids=$('sample').value==='both'?Object.keys(samples):[$('sample').value];
+ const group=ids.map(id=>({id,state:'解析中',answer:''}));tasks.push(...group);$('editor').close();draw();
+ notify('submitted','已提交 '+group.map(t=>samples[t.id].name).join('、')+'，正在解析。','去历史看板');availableNotice();setTimeout(()=>complete(group),15000);
+}
+document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>navigate(b.dataset.page));
+$('newJob').onclick=()=>{closePanel();setUpEditor();$('editor').showModal()};$('cancelJob').onclick=()=>$('editor').close();
+$('sample').onchange=setUpEditor;$('submit').onclick=submit;
+$('noticeAction').onclick=()=>noticeKind==='review'?openReview(ready()[0]):navigate('history');
+$('taskButton').onclick=()=>{if(!$('panel').hidden){closePanel();return}$('panel').hidden=false;$('taskButton').setAttribute('aria-expanded','true')};$('closePanel').onclick=()=>{closePanel();$('taskButton').focus()};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('panel').hidden){closePanel();$('taskButton').focus()}});
+$('resolve').onchange=()=>{active.answer=$('resolve').value;$('confirm').disabled=!active.answer};
+$('later').onclick=()=>$('review').close();$('review').addEventListener('close',()=>{active=null;availableNotice()});
+$('confirm').onclick=()=>{if(!active||!active.answer)return;active.state='已保存';const name=samples[active.id].name;$('review').close();draw();notify('saved','岗位「'+name+'」已保存。');availableNotice()};
+$('openNote').onclick=()=>{$('noteEditor').hidden=false;$('note').focus()};$('foldNote').onclick=()=>{$('noteEditor').hidden=true;$('openNote').focus()};
+$('note').oninput=()=>{noteDirty=true;$('noteStatus').textContent='尚未保存'};
+$('saveNote').onclick=()=>{if(!$('note').value.trim()){$('noteStatus').textContent='请先填写面试记录。';$('note').focus();return}noteDirty=false;$('noteEditor').hidden=true;$('openNote').textContent='查看或编辑面试记录';$('noteStatus').textContent='已保存';if(!ready().length)notify('note','林澈的面试记录已保存。');else availableNotice()};
+draw();
+</script></body></html>

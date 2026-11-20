@@ -4,6 +4,7 @@ import { PendingReviews, RecentCandidates } from './components/WorkbenchOverview
 import { Header } from './components/Header'
 import { JobDescriptionForm } from './components/JobDescriptionForm'
 import { ResumeUpload } from './components/ResumeUpload'
+import { useJobTasks } from './components/JobParseTasks'
 import { AnalysisTasks } from './components/AnalysisTasks'
 import { Settings } from './components/Settings'
 import { HistoryDashboard } from './components/HistoryDashboard'
@@ -19,6 +20,7 @@ const requestedBatch = new URLSearchParams(window.location.search).get('historyB
 const initialHistoryBatch = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestedBatch) ? requestedBatch.toLowerCase() : ''
 
 export default function App() {
+  const savedJobRevision = useJobTasks().tasks.filter(task => task.state === '已保存').length
   const [newJobRequest, setNewJobRequest] = useState(0)
   const [summaryRevision, setSummaryRevision] = useState(0)
   const [completedBatch, setCompletedBatch] = useState('')
@@ -48,7 +50,7 @@ export default function App() {
 
   useEffect(() => {
     if (tab === 'resume') void listSavedJobs().then(setSaved).catch(() => setLoadError('岗位列表暂不可用。'))
-  }, [tab])
+  }, [tab, savedJobRevision])
 
   const handleJDParsed = (text: string, structured: JDStructured, schema: ScoringSchema, name = '', focus = '', gates: string[] = [], override = false) => {
     setJdText(text)

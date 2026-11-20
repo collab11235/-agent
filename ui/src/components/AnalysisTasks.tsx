@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { ListTodo, Loader2, X } from 'lucide-react'
 import { listAnalysisTasks, retryAnalysisTask, type AnalysisTask } from '../api/client'
 
+import { JobTaskRows, useJobTasks } from './JobParseTasks'
+
 interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -31,6 +33,9 @@ function summary(task: AnalysisTask) {
 }
 
 export function AnalysisTasks({ open, onOpenChange, uploadProgress, submissionId, onView, onBatchCompleted }: Props) {
+  const { tasks: jobs } = useJobTasks()
+  const activeJobs = jobs.filter(job => job.state === '解析中').length
+  const readyJobs = jobs.filter(job => job.state === '待审查').length
   const [tasks, setTasks] = useState<AnalysisTask[]>([])
   const [notifications, setNotifications] = useState<AnalysisTask[]>([])
   const [error, setError] = useState('')
@@ -131,6 +136,8 @@ export function AnalysisTasks({ open, onOpenChange, uploadProgress, submissionId
       onClick={() => onOpenChange(!open)}>
       <ListTodo size={17} aria-hidden="true" />
       分析任务
+      {activeJobs > 0 && <span className="text-xs">{activeJobs} 个岗位解析中</span>}
+      {readyJobs > 0 && <span className="text-xs">{readyJobs} 个岗位待审查</span>}
       {(uploadLabel || pending.length > 0) &&
         <span className="rounded-full bg-blue-100 px-2 text-xs text-blue-900">{uploadLabel || `${pending.length} 批进行中`}</span>}
       {!uploadLabel && !pending.length && notification && <span className="rounded-full bg-blue-100 px-2 text-xs text-blue-900">有新结果</span>}
@@ -145,7 +152,8 @@ export function AnalysisTasks({ open, onOpenChange, uploadProgress, submissionId
       {uploadLabel && <p className="work-alert work-alert-info mt-3">{uploadLabel} · 上传完成前请保留本页面。</p>}
       {error && <p role="alert" className="work-alert work-alert-error mt-3">{error}</p>}
       {!loaded && !error && <p role="status" className="mt-4 work-muted flex items-center gap-1.5"><Loader2 aria-hidden="true" className="size-4 animate-spin text-brand-500" />正在加载任务…</p>}
-      {loaded && !tasks.length && !error && !uploadLabel && <p className="mt-4 work-muted">暂无分析任务</p>}
+      <JobTaskRows onSelect={() => onOpenChange(false)} />
+      {loaded && !jobs.length && !tasks.length && !error && !uploadLabel && <p className="mt-4 work-muted">暂无分析任务</p>}
       {[{ title: '进行中', items: [...pending].reverse() }, { title: '最近任务', items: recent }].map(group =>
         group.items.length > 0 && <div className="mt-4" key={group.title}>
           <h3 className="mb-2 text-xs font-semibold text-slate-500">{group.title}</h3>

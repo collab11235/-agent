@@ -1,24 +1,9 @@
-import { isAxiosError } from 'axios'
 import { Loader2 } from 'lucide-react'
 import { useId, useRef, useState, type ChangeEvent } from 'react'
-import { api, type parseJD } from '../api/client'
+import { useJobTasks } from './JobParseTasks'
 import { WorkbenchDialog } from './WorkbenchDialog'
 
-export type ParsedJob = Awaited<ReturnType<typeof parseJD>>
-
-type Entry = {
-  id: number
-  text: string
-  filename?: string
-  result?: ParsedJob
-  error?: string
-}
-
-type BatchResult = {
-  index: number
-  result: ParsedJob | null
-  error: string | null
-}
+type Entry = { id: number; text: string; filename?: string }
 
 const MAX_JOBS = 10
 const MAX_LENGTH = 20_000
@@ -32,22 +17,20 @@ async function readTextFile(file: File) {
   }
 }
 
-export function JobBatchParser({ open, onClose, onSelect }: {
+export function JobBatchParser({ open, onClose }: {
   open: boolean
   onClose: () => void
-  onSelect: (text: string, result: ParsedJob) => void
 }) {
   const [entries, setEntries] = useState<Entry[]>([{ id: 0, text: '' }])
   const [uploadErrors, setUploadErrors] = useState<string[]>([])
-  const [requestError, setRequestError] = useState('')
+  const jobs = useJobTasks()
   const [reading, setReading] = useState(false)
-  const [parsing, setParsing] = useState(false)
   const nextId = useRef(1)
   const inputId = useId()
   if (!open) return null
 
-  const busy = reading || parsing
-  const pending = entries.filter(entry => entry.text.trim() && !entry.result)
+  const busy = reading
+  const pending = entries.filter(entry => entry.text.trim())
   const ready = pending.filter(entry => [...entry.text.trim()].length <= MAX_LENGTH)
 
   async function upload(event: ChangeEvent<HTMLInputElement>) {
@@ -86,31 +69,13 @@ export function JobBatchParser({ open, onClose, onSelect }: {
     setReading(false)
   }
 
-  async function parseBatch() {
-    setParsing(true)
-    setRequestError('')
-    const submitted = ready
-    try {
-      const { data } = await api.post<{ results: BatchResult[] }>('/api/jobs/parse/batch', {
-        jobs: submitted.map(entry => ({ jd_text: entry.text.trim() })),
-      })
-      const responses = new Map(data.results.map(item => [item.index, item]))
-      const byId = new Map(submitted.map((entry, index) => [entry.id, responses.get(index)]))
-      setEntries(current => current.map(entry => {
-        if (!byId.has(entry.id)) return entry
-        const item = byId.get(entry.id)
-        return {
-          ...entry,
-          result: item?.result ?? undefined,
-          error: item?.result ? undefined : item?.error || '未收到解析结果，请重试。',
-        }
-      }))
-    } catch (error) {
-      const detail = isAxiosError<{ detail?: unknown }>(error) ? error.response?.data?.detail : undefined
-      setRequestError(typeof detail === 'string' ? detail : '批量解析失败，已保留岗位原文，请重试。')
-    } finally {
-      setParsing(false)
-    }
+  function parseBatch() {
+    if (!ready.length || busy) return
+    jobs.submit(ready.map(({ text, filename }) => ({ text, filename })), true)
+    const remaining = entries.filter(entry => !ready.includes(entry))
+    setEntries(remaining.length ? remaining : [{ id: nextId.current++, text: '' }])
+    setUploadErrors([])
+    onClose()
   }
 
   return <WorkbenchDialog
@@ -122,7 +87,7 @@ export function JobBatchParser({ open, onClose, onSelect }: {
     footer={<>
       <button type="button" className="work-button" onClick={onClose} disabled={busy}>关闭</button>
       <button type="button" className="work-button work-primary" onClick={() => void parseBatch()} disabled={busy || !ready.length}>
-        {parsing ? '正在解析…' : `解析待处理岗位${ready.length ? `（${ready.length} 份）` : ''}`}
+        {`解析待处理岗位${ready.length ? `（${ready.length} 份）` : ''}`}
       </button>
     </>}
   >
@@ -138,15 +103,13 @@ export function JobBatchParser({ open, onClose, onSelect }: {
       </div>
       <p className="work-muted">每批最多 {MAX_JOBS} 份，每份最多 20,000 字符。</p>
       {reading && <p role="status" className="work-muted flex items-center gap-1.5"><Loader2 aria-hidden="true" className="size-4 animate-spin text-brand-500" />正在读取文件…</p>}
-      {parsing && <p role="status" className="work-muted flex items-center gap-1.5"><Loader2 aria-hidden="true" className="size-4 animate-spin text-brand-500" />正在解析 {ready.length} 份岗位描述…</p>}
       {uploadErrors.length > 0 && <ul role="alert" className="work-alert work-alert-error list-disc flex-col space-y-1 pl-8">
         {uploadErrors.map((error, index) => <li key={index}>{error}</li>)}
       </ul>}
-      {requestError && <p role="alert" className="work-alert work-alert-error">{requestError}</p>}
       {entries.map((entry, index) => {
         const id = `${inputId}-${entry.id}`
         const length = [...entry.text.trim()].length
-        const error = length > MAX_LENGTH ? '单个岗位描述最多 20,000 字符。' : entry.error
+        const error = length > MAX_LENGTH ? '单个岗位描述最多 20,000 字符。' : ''
         return <section className="work-card space-y-2" key={entry.id}>
           <div className="flex items-center justify-between gap-3">
             <label htmlFor={id} className="min-w-0 break-all text-sm font-medium">
@@ -163,17 +126,11 @@ export function JobBatchParser({ open, onClose, onSelect }: {
             onChange={event => {
               const value = event.target.value
               setEntries(current => current.map(item => item.id === entry.id
-                ? { ...item, text: value, result: undefined, error: undefined }
+                ? { ...item, text: value }
                 : item))
             }} />
           <p id={`${id}-length`} className="work-muted">{length.toLocaleString('zh-CN')} / 20,000 字符</p>
           {error && <p id={`${id}-error`} role="alert" className="text-sm text-red-700">{error}</p>}
-          {entry.result && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-50 p-3">
-            <p className="break-all text-sm text-emerald-800" role="status">解析成功 · {entry.result.structured.role_title}</p>
-            <button type="button" className="work-button" disabled={busy} onClick={() => {
-              if (entry.result) onSelect(entry.text, entry.result)
-            }}>打开编辑</button>
-          </div>}
         </section>
       })}
     </div>

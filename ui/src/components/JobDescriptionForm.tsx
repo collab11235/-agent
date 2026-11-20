@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react'
 import { AxiosError } from 'axios'
 import { JobRequirementsReview } from './JobRequirementsReview'
 import { WorkbenchDialog } from './WorkbenchDialog'
-import { JobBatchParser, type ParsedJob } from './JobBatchParser'
+import { JobBatchParser } from './JobBatchParser'
+import { useJobTasks, type JobTask } from './JobParseTasks'
 import { ChevronRight, Loader2, Plus, Trash2 } from 'lucide-react'
 import { api, deleteSavedJob, getSavedJob, listSavedJobs, parseJD, previewJD, saveJobProfile } from '../api/client'
 import type {
@@ -58,7 +59,20 @@ const seniorityLabels: Record<string, string> = {
 }
 
 
-export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed, newJobRequest = 0 }) => {
+export function JobDescriptionForm(props: Props) {
+  const { tasks, current } = useJobTasks()
+  const revision = tasks.filter(task => task.state === '已保存').length
+  return <>
+    <JobForm {...props} revision={revision} />
+    {tasks.filter(task => task.visited && task.result && task.state === '待审查').map(task =>
+      <JobForm key={task.id} {...props} newJobRequest={0} review={task} visible={current === task.id} />)}
+  </>
+}
+
+function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review, visible }: Props & {
+  revision?: number; review?: JobTask; visible?: boolean
+}) {
+  const jobs = useJobTasks()
   const [jdText, setJdText] = useState('')
   const [search, setSearch] = useState('')
   const [editorOpen, setEditorOpen] = useState(false)
@@ -120,8 +134,8 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed, newJo
   })
 
   useEffect(() => {
-    void refreshSavedJobs()
-  }, [])
+    if (!review) void refreshSavedJobs()
+  }, [revision])
 
   useEffect(() => {
     if (!editorOpen || !preview || !revealParsed.current || !resultHeading.current) return
@@ -171,6 +185,11 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed, newJo
       setSaveSuccess('岗位原文未变化，继续使用当前解析。')
       resultHeading.current?.focus({ preventScroll: true })
       resultHeading.current?.scrollIntoView({ block: 'start' })
+      return
+    }
+    if (!editingSavedJob && !preview && !review) {
+      jobs.submit([{ text: jdText }])
+      setEditorOpen(false)
       return
     }
     setLoading(true)
@@ -263,11 +282,18 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed, newJo
     setSaveSuccess(null)
   }
 
-  function reviewBatchJob(text: string, result: ParsedJob) {
-    setBatchOpen(false)
-    startNewJob()
+  // A deferred review keeps its own edits when the interviewer chooses 稍后审查.
+  useEffect(() => {
+    if (!review?.result) return
     revealParsed.current = true
-    applyParsedJD(text, result.structured, result.scoring_schema, result.summary)
+    const result = review.result
+    applyParsedJD(review.text, result.structured, result.scoring_schema, result.summary)
+    setEditorOpen(true)
+  }, [review?.id])
+
+  function closeEditor() {
+    if (review) jobs.later()
+    else setEditorOpen(false)
   }
 
   async function handleQuickPreview() {
@@ -375,7 +401,7 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed, newJo
     if (!preview || invalidScreen || screenBusy || pending || resolving || hardGateError || anchorErrors.size) return
     let savedName = jdText.trim() === savedText.trim() ? editingSavedJob : undefined
     const schema = configuredSchema()
-    if (preview.conflicts?.length || conditions.length || skipUnrelated || preview.prescreen?.conditions.length || preview.prescreen?.skip_unrelated) {
+    if (review || preview.conflicts?.length || conditions.length || skipUnrelated || preview.prescreen?.conditions.length || preview.prescreen?.skip_unrelated) {
       const saved = await handleSaveJob()
       if (!saved) return
       savedName = saved.name
@@ -403,7 +429,11 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed, newJo
       setSaveSuccess(`已保存「${job.name}」，下次可直接加载。`)
       setEditingSavedJob(job.name)
       setSavedText(job.jd_text)
-      await refreshSavedJobs()
+      if (review) {
+        jobs.saved(review.id, job.name)
+      } else {
+        await refreshSavedJobs()
+      }
       return job
     } catch (err: unknown) {
       if (err instanceof AxiosError) {
@@ -419,7 +449,8 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed, newJo
   }
 
   return (
-    <div className="work-page space-y-4">
+    <>
+    {!review && <div className="work-page space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div><h1 className="work-title">岗位解析</h1><p className="work-muted mt-1">解析并保存岗位配置。选已保存的岗位可直接复用。</p></div>
         <div className="flex flex-wrap gap-2">
@@ -479,13 +510,14 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed, newJo
 
         </div>
       </WorkbenchDialog>}
-      <JobBatchParser open={batchOpen} onClose={() => setBatchOpen(false)} onSelect={reviewBatchJob} />
-      {editorOpen && <WorkbenchDialog title={editingSavedJob ? '编辑岗位' : '新建岗位'}
+      <JobBatchParser open={batchOpen} onClose={() => setBatchOpen(false)} />
+    </div>}
+      {editorOpen && (!review || visible) && <WorkbenchDialog title={review ? '岗位解析审查' : editingSavedJob ? '编辑岗位' : '新建岗位'}
         wide
         description="已有解析可直接调整；只在岗位原文变化后重新提取。"
-        busy={loading || quickLoading || saveLoading || resolving || screenBusy} onClose={() => setEditorOpen(false)}
-        footer={<><button className="work-button" onClick={() => setEditorOpen(false)} disabled={loading || saveLoading || resolving || screenBusy}>取消</button>
-          <button className="work-button work-primary" disabled={invalidScreen || screenBusy || pending || resolving || !totalOk || !preview || !saveName.trim() || loading || saveLoading || Boolean(hardGateError) || anchorErrors.size > 0} onClick={() => void handleSaveJob()}>{saveLoading ? '正在保存…' : '保存岗位'}</button></>}>
+        busy={loading || quickLoading || saveLoading || resolving || screenBusy} onClose={closeEditor}
+        footer={<><button className="work-button" onClick={closeEditor} disabled={loading || saveLoading || resolving || screenBusy}>{review ? '稍后审查' : '取消'}</button>
+          <button className="work-button work-primary" disabled={invalidScreen || screenBusy || pending || resolving || !totalOk || !preview || !saveName.trim() || loading || saveLoading || Boolean(hardGateError) || anchorErrors.size > 0} onClick={() => void handleSaveJob()}>{saveLoading ? '正在保存…' : review ? '确认并保存岗位' : '保存岗位'}</button></>}>
       <fieldset disabled={resolving || saveLoading || screenBusy} className="min-w-0">
       <form onSubmit={handleSubmit} className="work-card space-y-4">
         <textarea
@@ -792,6 +824,6 @@ export const JobDescriptionForm: React.FC<Props> = ({ onParsed, onProceed, newJo
         </div>
       )}
       </WorkbenchDialog>}
-    </div>
+    </>
   )
 }
