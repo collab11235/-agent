@@ -1,6 +1,9 @@
 """Single and batch job-description parsing, plus saved job profiles."""
 import asyncio
 from datetime import datetime, timezone
+from functools import partial
+
+from psycopg import Connection
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -167,15 +170,21 @@ def get_saved_job(name: str):
     return GetSavedJobResponse(job=job)
 
 
-@router.post("/saved", response_model=SaveJobProfileResponse)
-def save_job_profile(body: SaveJobProfileRequest):
+def validate_job_profile(body: SaveJobProfileRequest):
     if not body.name.strip():
         raise HTTPException(status_code=400, detail="请输入岗位名称。")
     if not body.jd_text.strip():
         raise HTTPException(status_code=400, detail="请输入岗位描述。")
-
     try:
         build_rubric(body.scoring_schema, AnalysisTheme())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/saved", response_model=SaveJobProfileResponse)
+def save_job_profile(body: SaveJobProfileRequest):
+    try:
+        validate_job_profile(body)
         if get_settings().DATABASE_URL:
             return SaveJobProfileResponse(job=store_job(body, create=True))
         job = saved_job_store.save_job(
@@ -199,7 +208,10 @@ def save_job_profile(body: SaveJobProfileRequest):
         raise HTTPException(status_code=500, detail="保存岗位失败，请重试。")
 
 
-def store_job(body: SaveJobProfileRequest, *, create: bool, prior: SavedJobProfile | None = None) -> SavedJobProfile:
+def store_job(
+    body: SaveJobProfileRequest, *, create: bool, prior: SavedJobProfile | None = None,
+    conn: Connection | None = None,
+) -> SavedJobProfile:
     now = datetime.now(timezone.utc).isoformat()
     payload = body.model_dump()
     payload["interview_focus"] = body.interview_focus.strip()
@@ -209,12 +221,14 @@ def store_job(body: SaveJobProfileRequest, *, create: bool, prior: SavedJobProfi
             payload["hard_gates"] = prior.hard_gates
     payload["name"] = body.name.strip()
     job = SavedJobProfile(**payload, created_at=prior.created_at if prior else now, updated_at=now)
-    if not configuration.write("jobs", job.name.lower(), job.model_dump(), create=create):
-        raise HTTPException(409, "已存在同名岗位。")
+    write = configuration.write if conn is None else partial(configuration.write_on, conn)
+    load = configuration.load if conn is None else partial(configuration.load_on, conn)
+    if not write("jobs", job.name.lower(), job.model_dump(), create=create):
+        raise HTTPException(409, "已存在同名岗位，请使用其他岗位名称。")
     if create:
-        board = configuration.load("history_job_board", job.name.lower())
+        board = load("history_job_board", job.name.lower())
         if board and board.get("hidden"):
-            configuration.write("history_job_board", job.name.lower(), {**board, "hidden": False})
+            write("history_job_board", job.name.lower(), {**board, "hidden": False})
     return job
 
 

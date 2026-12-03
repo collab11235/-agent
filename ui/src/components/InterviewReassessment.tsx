@@ -1,12 +1,12 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { isAxiosError } from 'axios'
-import { generateInterview, manageInterview, publishInterview } from '../api/client'
+import { manageInterview, publishInterview } from '../api/client'
 import type { InterviewDraft, InterviewExchange, InterviewManagement, InterviewRecord, QuestionAssessment } from '../types'
 import { InterviewTranscriptImport } from './InterviewTranscriptImport'
+import { interviewFormKey, taskActive, taskLabel, useInterviewTasks } from './InterviewTasks'
 
 const emptyRecord: InterviewRecord = { revision: 0, draft: null, confirmed: null }
 const emptyExchange: InterviewExchange = { kind: 'interviewer', question: '', answer: '', reference: '' }
-const limit = 20
 
 const signed = (value: number) => value > 0 ? '+' + value : value < 0 ? '−' + Math.abs(value) : '0'
 const scoreTone = (value: number) => value > 0 ? 'bg-emerald-50 text-emerald-800'
@@ -73,23 +73,50 @@ function ReassessmentResult({ result, confirmed }: { result: InterviewDraft; con
   </div>
 }
 
-export function InterviewReassessment({ batchId, candidateId, initial, onBusyChange, onConfirmed }: {
+export function InterviewReassessment({ batchId, candidateId, initial, onBusyChange, onConfirmed, visible = true }: {
   batchId: string
   candidateId: string
   initial?: InterviewRecord
   onBusyChange: (busy: boolean) => void
   onConfirmed?: () => void
+  visible?: boolean
 }) {
+  const board = useInterviewTasks()
+  const formKey = interviewFormKey(batchId, candidateId)
+  const form = board.forms[formKey]
+  const tasks = board.tasks.filter(task => task.batch_id === batchId && task.candidate_id === candidateId)
+  const activeTask = tasks.find(taskActive)
+  const failure = tasks[0] && ['failed', 'interrupted'].includes(tasks[0].status) ? tasks[0].error : ''
+  const reviewTask = tasks.find(task => task.kind === 'review')
   const [record, setRecord] = useState(initial ?? emptyRecord)
-  const [exchanges, setExchanges] = useState(() => initial?.draft?.exchanges ?? initial?.confirmed?.exchanges ?? [])
+  const [exchanges, setExchanges] = useState(() => form?.dirty ? form.exchanges ?? [] :
+    reviewTask && ['queued', 'running', 'failed', 'interrupted'].includes(reviewTask.status) ? reviewTask.input.exchanges :
+      initial?.draft?.exchanges ?? initial?.confirmed?.exchanges ?? [])
   const [busy, setBusy] = useState<'generate' | 'publish' | InterviewManagement | ''>('')
-  const [dirty, setDirty] = useState(false)
+  const [dirty, setDirty] = useState(form?.dirty ?? false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const newQuestion = useRef<HTMLDetailsElement>(null)
   const openNewQuestion = useRef(false)
   const rows = exchanges.filter(row => row.question.trim() || row.answer.trim() || row.reference.trim())
   const canSave = rows.every(row => row.question.trim()) && rows.some(row => row.kind === 'interviewer' && row.answer.trim())
+
+  useEffect(() => {
+    if (!visible || !reviewTask || tasks[0]?.id !== reviewTask.id || reviewTask.status !== 'done' || !reviewTask.result || form?.appliedReview === reviewTask.id) return
+    const next = reviewTask.result as InterviewRecord
+    if (next.revision < record.revision) {
+      board.saveForm(formKey, { appliedReview: reviewTask.id })
+      board.markSeen(reviewTask.id)
+      return
+    }
+    setRecord(next)
+    const nextRows = next.draft?.exchanges ?? next.confirmed?.exchanges ?? []
+    setExchanges(nextRows)
+    setDirty(false)
+    board.saveForm(formKey, { appliedReview: reviewTask.id, exchanges: nextRows, dirty: false })
+    board.markSeen(reviewTask.id)
+    setNotice('后台复评完成，请核对草稿后确认并同步报告。')
+  }, [reviewTask?.id, reviewTask?.status, visible, form?.appliedReview])
 
   useLayoutEffect(() => {
     if (!openNewQuestion.current || !newQuestion.current) return
@@ -101,21 +128,25 @@ export function InterviewReassessment({ batchId, candidateId, initial, onBusyCha
   function changeRows(next: InterviewExchange[]) {
     setExchanges(next)
     setDirty(true)
+    board.saveForm(formKey, { exchanges: next, dirty: true })
     setNotice('')
   }
 
   function importRows(imported: InterviewExchange[]) {
     const key = (row: InterviewExchange) => JSON.stringify([row.kind, row.question.trim(), row.answer.trim()])
-    const known = new Set(rows.map(key))
+    const known = new Map<string, number>()
+    rows.forEach(row => known.set(key(row), (known.get(key(row)) ?? 0) + 1))
     const additions = imported.filter(row => {
       const entry = key(row)
-      if (known.has(entry)) return false
-      known.add(entry)
+      const remaining = known.get(entry) ?? 0
+      if (remaining) {
+        known.set(entry, remaining - 1)
+        return false
+      }
       return true
     })
-    const allowed = additions.slice(0, Math.max(0, limit - rows.length))
-    if (allowed.length) changeRows([...rows, ...allowed])
-    return { added: allowed.length, overflow: additions.length - allowed.length }
+    if (additions.length) changeRows([...rows, ...additions])
+    return { added: additions.length, overflow: 0 }
   }
 
   function update(index: number, values: Partial<InterviewExchange>) {
@@ -129,20 +160,26 @@ export function InterviewReassessment({ batchId, candidateId, initial, onBusyCha
     setError('')
     setNotice('')
     try {
-      const next = action === 'generate'
-        ? await generateInterview(batchId, candidateId, record.revision, rows)
-        : action === 'publish'
+      if (action === 'generate') {
+        await board.submit(batchId, candidateId, { kind: 'review', revision: record.revision, exchanges: rows })
+        setNotice('已提交后台复评，可以关闭窗口继续使用工作台。')
+        return
+      }
+      const next = action === 'publish'
           ? await publishInterview(batchId, candidateId, record.revision)
           : await manageInterview(batchId, candidateId, record.revision, action)
       setRecord(next)
       if (action !== 'revoke_confirmed' || !dirty) {
         setExchanges(next.draft?.exchanges ?? next.confirmed?.exchanges ?? [])
         setDirty(false)
+        board.saveForm(formKey, { exchanges: next.draft?.exchanges ?? next.confirmed?.exchanges ?? [], dirty: false })
       }
-      if (action === 'publish' || action === 'revoke_confirmed') onConfirmed?.()
+      if (action === 'publish' || action === 'revoke_confirmed') {
+        onConfirmed?.()
+        window.dispatchEvent(new Event('interview-published'))
+      }
       if (action === 'discard_draft') setNotice('已删除复评草稿。')
       if (action === 'revoke_confirmed') setNotice('已撤销复评，名单和新下载的报告已恢复初评。')
-      if (action === 'generate' && next.revision === record.revision) setNotice('问答及评分依据相同，已沿用本次复评。')
     } catch (failure) {
       const detail = isAxiosError(failure) ? failure.response?.data?.detail : null
       setError(typeof detail === 'string' ? detail : '复评未保存，请稍后重试。')
@@ -154,6 +191,9 @@ export function InterviewReassessment({ batchId, candidateId, initial, onBusyCha
 
   const result = record.confirmed
   return <section className="space-y-4">
+    {activeTask && <p role="status" className="work-alert work-alert-info">{taskLabel(activeTask)}。可以关闭窗口，完成后会提醒你查看。</p>}
+    {failure && !activeTask && <p role="alert" className="work-alert work-alert-error">{failure}</p>}
+    <fieldset className="min-w-0 space-y-4" disabled={Boolean(activeTask)}>
     {result && <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-emerald-900">上次确认 · {result.original_score ?? '—'} → {result.score ?? '—'} 分</h3>
@@ -170,10 +210,10 @@ export function InterviewReassessment({ batchId, candidateId, initial, onBusyCha
         <div className="mt-2"><ReassessmentResult result={result} confirmed={result} /></div>
       </details>
     </div>}
-    <InterviewTranscriptImport batchId={batchId} candidateId={candidateId} onImport={importRows} onBusyChange={onBusyChange} />
+    <InterviewTranscriptImport batchId={batchId} candidateId={candidateId} onImport={importRows} onBusyChange={onBusyChange} visible={visible} />
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="work-heading">实际问答 <span className="work-muted">{exchanges.length} / {limit}</span></h3>
-      <button type="button" className="work-button" disabled={exchanges.length >= limit}
+      <h3 className="work-heading">实际问答 <span className="work-muted">{exchanges.length} 组</span></h3>
+      <button type="button" className="work-button" disabled={Boolean(busy)}
         onClick={() => {
           openNewQuestion.current = true
           changeRows([...exchanges, { ...emptyExchange }])
@@ -187,11 +227,11 @@ export function InterviewReassessment({ batchId, candidateId, initial, onBusyCha
       </summary>
       <div className="space-y-2 border-t border-slate-100 p-3">
       <label className="block text-sm">问题
-        <textarea className="work-input mt-1 block w-full" value={row.question} rows={2} maxLength={500}
+        <textarea className="work-input mt-1 block w-full" value={row.question} rows={2} maxLength={30000}
           onChange={e => update(index, { question: e.target.value, matched_question: null })} />
       </label>
       <label className="block text-sm">{row.kind === 'candidate' ? '面试官答复' : '候选人回答'}
-        <textarea className="work-input mt-1 block w-full" value={row.answer} rows={3} maxLength={3000}
+        <textarea className="work-input mt-1 block w-full" value={row.answer} rows={3} maxLength={30000}
           onChange={e => update(index, { answer: e.target.value })} />
       </label>
       <button type="button" className="work-button" onClick={() => changeRows(exchanges.filter((_, i) => i !== index))}>移除本题</button>
@@ -201,7 +241,7 @@ export function InterviewReassessment({ batchId, candidateId, initial, onBusyCha
     {notice && <p role="status" className="work-alert work-alert-success">{notice}</p>}
     <div className="flex flex-wrap gap-2">
       <button type="button" className="work-button work-primary" disabled={Boolean(busy) || !canSave}
-        onClick={() => void submit('generate')}>{busy === 'generate' ? '正在生成复评…' : record.draft || result ? '重新复评' : '生成复评'}</button>
+        onClick={() => void submit('generate')}>{busy === 'generate' ? '正在复评全部问答…' : record.draft || result ? '重新复评' : '生成复评'}</button>
       {record.draft && <button type="button" className="work-button" disabled={Boolean(busy)} onClick={() => {
         if (window.confirm('删除本次复评草稿和当前编辑内容？')) void submit('discard_draft')
       }}>删除复评草稿</button>}
@@ -213,5 +253,6 @@ export function InterviewReassessment({ batchId, candidateId, initial, onBusyCha
       <button type="button" className="work-button work-primary" disabled={Boolean(busy)}
         onClick={() => void submit('publish')}>{busy === 'publish' ? '正在同步…' : '确认并同步报告'}</button>
     </>}
+    </fieldset>
   </section>
 }

@@ -6,17 +6,20 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import os
+import re
 from html import escape
 from io import BytesIO
 from pathlib import Path
+from typing import Annotated
 from uuid import UUID, uuid4
 from zipfile import BadZipFile, ZipFile
 import psycopg
 from pydantic import ValidationError
 
 import json as _json
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from starlette.concurrency import run_in_threadpool
 
@@ -35,10 +38,12 @@ from agents.analysis_theme import build_rubric
 from agents.match_summary import MATCH_LABELS
 from server import analysis_queue
 from server.export.analysis import html_report, word_report
+from server.storage import feishu_settings
 from server.storage.configuration import score_line_settings
 from server.storage.history import get_batch, get_original_resume
 from agents.jd_agent import parse_job_description
 from server.routes.jobs import lookup_job
+from tools.resume_parser import MAX_RESUME_FILE_BYTES
 from agents.orchestrator import (
     close_session,
     create_session,
@@ -58,9 +63,98 @@ ALLOWED_TYPES = {
     "application/pdf": ".pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
 }
-MAX_FILE_SIZE = 20 * 1024 * 1024  # 20 MB per file
+MAX_FILE_SIZE = MAX_RESUME_FILE_BYTES
 MAX_BATCH_FILES = 60
 MAX_BATCH_BYTES = 200 * 1024 * 1024
+SUBMISSION_KEY_PATTERN = re.compile(r"[A-Za-z0-9:._-]{1,200}")
+SubmissionKey = Annotated[str | None, Header(alias="X-HopeWise-Idempotency-Key")]
+InternalToken = Annotated[str | None, Header(alias="X-HopeWise-Internal-Token")]
+
+
+def _authorize_submission_key(submission_key: str | None, internal_token: str | None) -> None:
+    if submission_key is None:
+        return
+    try:
+        expected_token = feishu_settings.load_config(settings).internal_token
+    except (psycopg.Error, feishu_settings.FeishuConfigError):
+        raise HTTPException(503, "飞书接入配置暂不可用。") from None
+    if not expected_token or not hmac.compare_digest(expected_token.encode(), (internal_token or "").encode()):
+        raise HTTPException(403, "该提交入口仅供授权的飞书接入服务使用。")
+    if not SUBMISSION_KEY_PATTERN.fullmatch(submission_key):
+        raise HTTPException(400, "提交编号格式无效。")
+
+
+def _fingerprint(fields: dict, file_digests: list[tuple[str | None, str]]) -> str:
+    serialized = _json.dumps([fields, file_digests], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+async def _submission_fingerprint(fields: dict, files: list[UploadFile]) -> str:
+    file_digests = []
+    total_bytes = 0
+    for upload in files:
+        digest = hashlib.sha256()
+        while chunk := await upload.read(1024 * 1024):
+            total_bytes += len(chunk)
+            if total_bytes > MAX_BATCH_BYTES:
+                raise HTTPException(413, "每批文件总大小不能超过 200 MiB。")
+            digest.update(chunk)
+        await upload.seek(0)
+        file_digests.append((upload.filename, digest.hexdigest()))
+    return _fingerprint(fields, file_digests)
+
+
+def _queue_response(receipt: analysis_queue.SubmissionReceipt) -> StartProcessingResponse:
+    return StartProcessingResponse(session_id=receipt.task_id, total_files=receipt.total_files,
+                                   skipped=receipt.skipped, message="已加入分析队列。")
+
+
+async def _find_queued_submission(submission_key: str, fingerprint: str) -> analysis_queue.SubmissionReceipt | None:
+    try:
+        return await run_in_threadpool(analysis_queue.lookup_submission, submission_key, fingerprint)
+    except analysis_queue.SubmissionConflict:
+        raise HTTPException(409, "这个提交编号已经用于另一批输入。") from None
+    except psycopg.Error:
+        raise HTTPException(503, "暂时无法检查分析队列，请重试。") from None
+
+
+async def _stage_queued_batch(
+    payload: dict, submission_key: str | None, fingerprint: str,
+) -> StartProcessingResponse:
+    task_id = str(uuid4())
+    files = payload["files"]
+    try:
+        if submission_key is None:
+            queued = await run_in_threadpool(analysis_queue.enqueue, task_id, payload)
+            if payload.get("retry_source") and not queued:
+                raise analysis_queue.RetryInProgress
+            return _queue_response(analysis_queue.SubmissionReceipt(task_id, len(files), payload["upload_skipped"]))
+        receipt = await run_in_threadpool(analysis_queue.enqueue_submission, task_id, payload, submission_key, fingerprint)
+    except analysis_queue.RetryInProgress:
+        await run_in_threadpool(analysis_queue.remove_sources, files)
+        raise HTTPException(409, "这份简历已在排队或分析中，请在「分析任务」查看。") from None
+    except analysis_queue.SubmissionConflict:
+        await run_in_threadpool(analysis_queue.remove_sources, files)
+        raise HTTPException(409, "这个提交编号已经用于另一批输入。") from None
+    except psycopg.Error as exc:
+        logger.warning("analysis_queue_submit_failed", error_type=type(exc).__name__)
+        receipt = None
+        if submission_key and isinstance(exc, psycopg.OperationalError):
+            # A disconnect during commit can lose the acknowledgement after the task was saved.
+            try:
+                receipt = await run_in_threadpool(analysis_queue.lookup_submission, submission_key, fingerprint)
+            except analysis_queue.SubmissionConflict:
+                await run_in_threadpool(analysis_queue.remove_sources, files)
+                raise HTTPException(409, "这个提交编号已经用于另一批输入。") from None
+            except psycopg.Error:
+                logger.warning("analysis_queue_commit_unconfirmed", task_id=task_id)
+                raise HTTPException(503, "暂时无法确认分析入队，请用同一提交编号重试。") from None
+        if receipt is None:
+            await run_in_threadpool(analysis_queue.remove_sources, files)
+            raise HTTPException(503, "暂时无法加入分析队列，请重试。") from None
+    if receipt.task_id != task_id:
+        await run_in_threadpool(analysis_queue.remove_sources, files)
+    return _queue_response(receipt)
 
 
 @router.post("/process", response_model=StartProcessingResponse)
@@ -74,12 +168,18 @@ async def process_resumes(
     saved_job_name: str | None = Form(None),
     force_reanalysis: bool = Form(False),
     queue: bool = Form(False),
+    submission_key: SubmissionKey = None,
+    internal_token: InternalToken = None,
 ):
     """
     Accepts the raw JD text + uploaded resume files.
     Parses the JD (or returns from cache), creates a session,
     streams files to disk, then launches the async pipeline.
     """
+    if submission_key is not None:
+        await run_in_threadpool(_authorize_submission_key, submission_key, internal_token)
+    if submission_key is not None and not queue:
+        raise HTTPException(400, "请将带提交编号的批次加入分析队列。")
     if queue and not settings.DATABASE_URL:
         raise HTTPException(503, "分析任务需要历史数据库。")
     if not jd_text.strip():
@@ -90,6 +190,19 @@ async def process_resumes(
         raise HTTPException(status_code=413, detail="每批最多上传 60 份简历。")
     if sum(file.size or 0 for file in files) > MAX_BATCH_BYTES:
         raise HTTPException(status_code=413, detail="每批文件总大小不能超过 200 MiB。")
+
+    fingerprint = ""
+    if submission_key is not None:
+        fingerprint = await _submission_fingerprint({
+            "operation": "process",
+            "jd_text": jd_text, "scoring_schema_json": scoring_schema_json, "interview_focus": interview_focus,
+            "round_focus": round_focus, "hard_gates_json": hard_gates_json, "saved_job_name": saved_job_name,
+            "force_reanalysis": force_reanalysis,
+        }, files)
+        receipt = await _find_queued_submission(submission_key, fingerprint)
+        if receipt is not None:
+            return _queue_response(receipt)
+
     saved_rules = []
     saved_focus = ""
     saved_hard_gates = []
@@ -210,20 +323,12 @@ async def process_resumes(
         "decision_policy": "custom-score-lines-v3",
     }
     if queue:
-        task_id = str(uuid4())
-        try:
-            await run_in_threadpool(analysis_queue.enqueue, task_id, {
-                "files": valid_files, "upload_skipped": skipped, "jd_id": jd_id,
-                "role_title": jd_structured.role_title, "job_name": job_name, "job": jd_dict,
-                "scoring_schema": scoring_schema_dict, "configuration": snapshot,
-                "force_reanalysis": force_reanalysis,
-            })
-        except psycopg.Error as exc:
-            logger.warning("analysis_queue_submit_failed", error_type=type(exc).__name__)
-            await run_in_threadpool(analysis_queue.remove_sources, valid_files)
-            raise HTTPException(503, "暂时无法加入分析队列，请重试。") from None
-        return StartProcessingResponse(session_id=task_id, total_files=len(valid_files),
-                                       skipped=skipped, message="已加入分析队列。")
+        return await _stage_queued_batch({
+            "files": valid_files, "upload_skipped": skipped, "jd_id": jd_id,
+            "role_title": jd_structured.role_title, "job_name": job_name, "job": jd_dict,
+            "scoring_schema": scoring_schema_dict, "configuration": snapshot,
+            "force_reanalysis": force_reanalysis,
+        }, submission_key, fingerprint)
 
     session_id = create_session(jd_id, len(valid_files), "", jd_structured.role_title)
     with use_model_config(model_config):
@@ -284,9 +389,27 @@ def _retry_file_kind(filename: str, content: bytes) -> str | None:
 
 @router.post("/history/{batch_id}/candidates/{candidate_id}/retry", response_model=StartProcessingResponse)
 async def retry_history_resume(batch_id: UUID, candidate_id: UUID, file: UploadFile | None = File(None),
-                               force_reanalysis: bool = Form(False)):
+                               force_reanalysis: bool = Form(False), submission_key: SubmissionKey = None,
+                               internal_token: InternalToken = None):
+    if submission_key is not None:
+        await run_in_threadpool(_authorize_submission_key, submission_key, internal_token)
     if not settings.DATABASE_URL:
         raise HTTPException(503, "分析历史暂不可用。")
+    submitted_content = None
+    fingerprint = ""
+    if submission_key is not None:
+        file_digests = []
+        if file is not None:
+            submitted_content = await file.read(MAX_FILE_SIZE + 1)
+            if len(submitted_content) > MAX_FILE_SIZE:
+                raise HTTPException(422, "请提交不超过 20 MB 的非空简历。")
+            file_digests.append((file.filename, hashlib.sha256(submitted_content).hexdigest()))
+        fingerprint = _fingerprint({"operation": "retry_candidate", "batch_id": str(batch_id),
+                                    "candidate_id": str(candidate_id), "force_reanalysis": force_reanalysis}, file_digests)
+        receipt = await _find_queued_submission(submission_key, fingerprint)
+        if receipt is not None:
+            return _queue_response(receipt)
+
     try:
         batch = await run_in_threadpool(get_batch, batch_id)
         model = await run_in_threadpool(get_model_config)
@@ -314,7 +437,7 @@ async def retry_history_resume(batch_id: UUID, candidate_id: UUID, file: UploadF
 
     if file:
         filename = file.filename or candidate["file_name"]
-        content = await file.read(MAX_FILE_SIZE + 1)
+        content = submitted_content if submitted_content is not None else await file.read(MAX_FILE_SIZE + 1)
     else:
         try:
             original = await run_in_threadpool(get_original_resume, batch_id, candidate_id)
@@ -328,8 +451,8 @@ async def retry_history_resume(batch_id: UUID, candidate_id: UUID, file: UploadF
     kind = _retry_file_kind(filename, content)
     if not kind:
         raise HTTPException(422, "请选择有效的 PDF 或 DOCX 文件。")
-    fingerprint = candidate.get("resume_fingerprint")
-    if fingerprint and hashlib.sha256(content).hexdigest() != fingerprint:
+    original_fingerprint = candidate.get("resume_fingerprint")
+    if original_fingerprint and hashlib.sha256(content).hexdigest() != original_fingerprint:
         raise HTTPException(422, "补传的文件与原记录不一致，请选择原来那份简历。")
 
     os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
@@ -338,22 +461,12 @@ async def retry_history_resume(batch_id: UUID, candidate_id: UUID, file: UploadF
         config = {**config, "job": job, "prescreen_source": str(batch_id) + "/" + str(candidate_id),
                   "prescreen_reason": candidate.get("screening_reason")}
     path = await save_upload_to_temp(content, suffix="." + kind)
-    task_id = str(uuid4())
-    files = [(path, filename, kind)]
-    try:
-        queued = await run_in_threadpool(analysis_queue.enqueue, task_id, {
-            "files": files, "upload_skipped": [], "jd_id": hashlib.sha256(jd.strip().encode()).hexdigest(),
-            "job_name": config.get("job_name") or batch["role"], "role_title": batch["role"],
-            "job": job, "scoring_schema": rubric, "configuration": config, "force_reanalysis": True,
-            "retry_source": f"{batch_id}/{candidate_id}",
-        })
-    except psycopg.Error:
-        await run_in_threadpool(analysis_queue.remove_sources, files)
-        raise HTTPException(503, "暂时无法加入分析队列，请重试。") from None
-    if not queued:
-        await run_in_threadpool(analysis_queue.remove_sources, files)
-        raise HTTPException(409, "这份简历已在排队或分析中，请在「分析任务」查看。")
-    return StartProcessingResponse(session_id=task_id, total_files=1, skipped=[], message="已加入分析队列。")
+    return await _stage_queued_batch({
+        "files": [(path, filename, kind)], "upload_skipped": [], "jd_id": hashlib.sha256(jd.strip().encode()).hexdigest(),
+        "job_name": config.get("job_name") or batch["role"], "role_title": batch["role"],
+        "job": job, "scoring_schema": rubric, "configuration": config, "force_reanalysis": True,
+        "retry_source": f"{batch_id}/{candidate_id}",
+    }, submission_key, fingerprint)
 
 
 @router.post("/queue/{task_id}/retry")
@@ -391,9 +504,19 @@ async def get_session_results(session_id: str):
     # do not see a 404 after analysis completes.
     if settings.DATABASE_URL:
         try:
-            batch = await run_in_threadpool(get_batch, UUID(session_id))
-        except (psycopg.Error, ValueError):
-            batch = None
+            task_id = UUID(session_id)
+        except ValueError:
+            raise HTTPException(404, "找不到本次筛选记录，请在「分析任务」或「历史看板」查看。") from None
+        task = None
+        try:
+            batch = await run_in_threadpool(get_batch, task_id)
+            if batch is None:
+                task = await run_in_threadpool(analysis_queue.get_task, task_id)
+                if task and task["status"] == "done":
+                    # The worker may have archived the task between the two queries.
+                    batch = await run_in_threadpool(get_batch, task_id)
+        except psycopg.Error:
+            raise HTTPException(503, "分析结果暂不可用，请重试。") from None
         if batch:
             candidates = batch.get("candidates", [])
             results = []
@@ -418,11 +541,10 @@ async def get_session_results(session_id: str):
                 "results": [r.model_dump() for r in results],
             }
 
-        task = next((row for row in await run_in_threadpool(analysis_queue.list_tasks) if str(row["id"]) == session_id), None)
-        if task:
+        if task and task["status"] != "done":
             return {"session_id": session_id, "status": task["status"] if task["status"] in {"failed", "interrupted"} else "processing",
                     "total": task["total"], "completed": task["completed"], "failed": task["failed"], "results": [],
-                    "history_saved": False, "progress": [], "queue_status": task["status"]}
+                    "history_saved": False, "progress": [], "queue_status": task["status"], "queue_detail": task["detail"]}
 
     raise HTTPException(status_code=404, detail="找不到本次筛选记录，请在「分析任务」或「历史看板」查看。")
 

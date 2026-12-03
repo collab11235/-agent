@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { isAxiosError } from 'axios'
 import { CheckCircle, Loader2, LayoutDashboard, BriefcaseBusiness, History, Settings as SettingsIcon, Upload } from 'lucide-react'
 import { RecentCandidates } from './components/WorkbenchOverview'
 import { Header } from './components/Header'
@@ -8,17 +9,75 @@ import { useJobTasks } from './components/JobParseTasks'
 import { AnalysisTasks } from './components/AnalysisTasks'
 import { Settings } from './components/Settings'
 import { HistoryDashboard } from './components/HistoryDashboard'
-import { getSavedJob, listSavedJobs } from './api/client'
+import { feishuDraftLogin, getFeishuJobDraft, getSavedJob, listSavedJobs } from './api/client'
 import type {
   JDStructured,
   ScoringSchema,
   SavedJobSummary,
 } from './types'
 
-const requestedBatch = new URLSearchParams(window.location.search).get('historyBatch') ?? ''
-const initialHistoryBatch = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestedBatch) ? requestedBatch.toLowerCase() : ''
+const locationParams = new URLSearchParams(window.location.search)
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const requestedBatch = locationParams.get('historyBatch') ?? ''
+const requestedDraft = locationParams.get('jobDraft')
+const initialHistoryBatch = uuid.test(requestedBatch) ? requestedBatch.toLowerCase() : ''
 
 export default function App() {
+  return requestedDraft === null ? <WorkbenchApp /> : <LinkedJobReview id={requestedDraft.toLowerCase()} />
+}
+
+function LinkedJobReview({ id }: { id: string }) {
+  const { tasks, review, stageDraft } = useJobTasks()
+  const [attempt, setAttempt] = useState(0)
+  const [problem, setProblem] = useState<{ text: string; login?: boolean }>()
+  const task = tasks.find(item => item.id === id)
+  useEffect(() => {
+    if (!uuid.test(id)) {
+      setProblem({ text: '岗位草稿链接无效，请从原飞书卡片重新打开。' })
+      return
+    }
+    const controller = new AbortController()
+    setProblem(undefined)
+    void getFeishuJobDraft(id, controller.signal).then(draft => {
+      if (!controller.signal.aborted) stageDraft(draft, true)
+    }).catch(err => {
+      if (controller.signal.aborted) return
+      if (isAxiosError(err) && err.response?.status === 401) {
+        setProblem({ text: '请使用发起岗位解析的飞书账号登录。', login: true })
+      } else {
+        const detail = isAxiosError(err) ? err.response?.data?.detail : undefined
+        setProblem({ text: typeof detail === 'string' ? detail : '岗位草稿暂时无法加载，请重试。' })
+      }
+    })
+    return () => controller.abort()
+  }, [id, attempt, stageDraft])
+
+  return <div className="min-h-screen bg-gray-50">
+    <Header showStatus={false} />
+    <main className="work-page">
+      <h1 className="work-title">岗位解析审查</h1>
+      <section className="work-card mt-4 space-y-3" aria-live="polite">
+        {problem ? <>
+          <p role="alert">{problem.text}</p>
+          {problem.login ? <a className="work-button work-primary" href={feishuDraftLogin(id)} referrerPolicy="no-referrer">登录飞书</a> :
+            uuid.test(id) && <button type="button" className="work-button" onClick={() => setAttempt(n => n + 1)}>重新加载</button>}
+        </> : !task ? <p>正在加载岗位草稿…</p> :
+          task.state === '已保存' ? <p>岗位「{task.savedName}」已保存。请返回飞书继续。</p> :
+          task.state === '解析失败' ? <p>{task.error || '岗位解析失败。'} 请返回飞书重试解析。</p> :
+          task.state === '解析中' ? <>
+            <p>岗位正在解析。</p>
+            <button type="button" className="work-button" onClick={() => setAttempt(n => n + 1)}>刷新进度</button>
+          </> : <>
+            <p>岗位「{task.result?.structured.role_title}」待审查。</p>
+            <button type="button" className="work-button" onClick={() => review(task.id)}>继续审查</button>
+          </>}
+      </section>
+      <JobDescriptionForm draftOnly onParsed={() => {}} onProceed={() => {}} />
+    </main>
+  </div>
+}
+
+function WorkbenchApp() {
   const savedJobRevision = useJobTasks().tasks.filter(task => task.state === '已保存').length
   const [newJobRequest, setNewJobRequest] = useState(0)
   const [summaryRevision, setSummaryRevision] = useState(0)

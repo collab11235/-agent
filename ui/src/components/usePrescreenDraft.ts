@@ -16,7 +16,7 @@ function unambiguousText(text: string, conflicts: JobConflict[]) {
     .map(match => match[0]).join('\n').trim()
 }
 
-export function usePrescreenDraft() {
+export function usePrescreenDraft(load?: (jd: string, conflicts: JobConflict[], signal: AbortSignal) => Promise<string[]>) {
   const [text, setText] = useState('')
   const current = useRef('')
   const edited = useRef(false)
@@ -66,8 +66,10 @@ export function usePrescreenDraft() {
       generated.current = generated.current.filter(rule => next.includes(rule))
     }
     try {
-      const next = input ? (await api.post<{ conditions: string[] }>('/api/jobs/prescreen/defaults',
-        { jd_text: input, conflicts: pending ? [] : conflicts }, { signal: controller.signal, timeout: 180000 })).data.conditions : []
+      const confirmed = pending ? [] : conflicts
+      const next = !input ? [] : load ? await load(input, confirmed, controller.signal) :
+        (await api.post<{ conditions: string[] }>('/api/jobs/prescreen/defaults',
+          { jd_text: input, conflicts: confirmed }, { signal: controller.signal, timeout: 180000 })).data.conditions
       if (controller.signal.aborted) return
       if (edited.current) {
         replaceObsolete(next)

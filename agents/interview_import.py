@@ -5,7 +5,6 @@ import re
 import unicodedata
 
 from models.interview import (
-    MAX_INTERVIEW_EXCHANGES,
     ImportedInterviewExchange,
     InterviewImportModelOutput,
     InterviewImportPreview,
@@ -127,26 +126,22 @@ def assemble_preview(
     question = None
     replies: list[TranscriptTurn] = []
     fixed_by_start = {row.start_line - 1: row for row in fixed_exchanges}
-    available_slots = MAX_INTERVIEW_EXCHANGES - len(fixed_exchanges)
     fixed_end = -1
 
     def original(first: TranscriptTurn, last: TranscriptTurn) -> str:
         return "\n".join(lines[first.start:last.end + 1])
 
     def flush() -> None:
-        nonlocal available_slots
         if question is None:
             return
         last = replies[-1] if replies else question
         source_text = original(question, last)
         answer = "\n".join(reply.speech for reply in replies)
-        if (not question.speech or not answer or not available_slots
-                or len(question.speech) > 500 or len(answer) > 3000):
+        if not question.speech or not answer:
             unresolved.append(source_text)
             return
-        kind = "interviewer" if question.type == "interviewer_question" else "candidate"
+        kind = "interviewer" if question.type in {"interviewer_question", "interviewer"} else "candidate"
         keys = matches.get(_match_key(question.speech), set()) if kind == "interviewer" else set()
-        available_slots -= 1
         exchanges.append(ImportedInterviewExchange(
             kind=kind, question=question.speech, answer=answer,
             matched_question=next(iter(keys)) if len(keys) == 1 else None,
@@ -165,13 +160,13 @@ def assemble_preview(
             exchanges.append(fixed)
             fixed_end = fixed.end_line - 1
             continue
-        if question and ((question.type == "interviewer_question" and turn.type == "candidate")
+        if question and ((question.type in {"interviewer_question", "interviewer"} and turn.type == "candidate")
                          or (question.type == "candidate_question" and turn.type == "interviewer")):
             replies.append(turn)
             continue
         flush()
         replies.clear()
-        if turn.type.endswith("_question"):
+        if turn.type.endswith("_question") or turn.type == "interviewer":
             question = turn
         else:
             question = None

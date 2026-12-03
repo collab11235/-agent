@@ -7,7 +7,7 @@ import { WorkbenchDialog } from './WorkbenchDialog'
 import { AnalysisFeedback } from './AnalysisFeedback'
 import { InterviewReassessment } from './InterviewReassessment'
 
-export function CandidateReviewDialog({ batchId, candidateId, name, analysis, previewUrl, onConfirmed, onClose }: {
+export function CandidateReviewDialog({ batchId, candidateId, name, analysis, previewUrl, onConfirmed, onClose, initialView = 'evidence' }: {
   batchId: string
   candidateId: string
   name: string
@@ -15,10 +15,11 @@ export function CandidateReviewDialog({ batchId, candidateId, name, analysis, pr
   previewUrl?: string
   onConfirmed?: () => void
   onClose: () => void
+  initialView?: 'evidence' | 'interview'
 }) {
   const [detail, setDetail] = useState<BatchDetail>()
   const [outcome, setOutcome] = useState<CandidateOutcome | null>()
-  const [view, setView] = useState<'evidence' | 'interview'>('evidence')
+  const [view, setView] = useState<'evidence' | 'interview'>(initialView)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -39,7 +40,7 @@ export function CandidateReviewDialog({ batchId, candidateId, name, analysis, pr
   const report = detail?.candidates.find(row => row.candidate_id === candidateId)?.analysis || analysis
   return <WorkbenchDialog title={name + ' · 复核与补充'} onClose={onClose} busy={busy}
     footer={<button type="button" className="work-button" disabled={busy} onClick={onClose}>关闭</button>}>
-    {detail && report ? <fieldset className="space-y-4" disabled={busy}>
+    {detail && report ? <fieldset className="min-w-0 space-y-4" disabled={busy}>
       <div role="group" aria-label="复核内容" className="flex gap-2">
         <button className="work-button" aria-pressed={view === 'evidence'} onClick={() => setView('evidence')}>核对简历原文</button>
         <button className="work-button" aria-pressed={view === 'interview'} onClick={() => setView('interview')}>补充面试信息</button>
@@ -47,6 +48,7 @@ export function CandidateReviewDialog({ batchId, candidateId, name, analysis, pr
       <div hidden={view !== 'evidence'}><AnalysisFeedback key={`${batchId}:${candidateId}`} batchId={batchId} candidateId={candidateId}
         analysis={report} initial={detail.analysis_feedback?.[candidateId]} /></div>
       <div hidden={view !== 'interview'}><InterviewReassessment batchId={batchId} candidateId={candidateId}
+        visible={view === 'interview'}
         initial={detail.interview_reviews?.[candidateId]} onBusyChange={setBusy} onConfirmed={() => {
           onConfirmed?.()
           void getHistoryBatch(batchId).then(batch => {

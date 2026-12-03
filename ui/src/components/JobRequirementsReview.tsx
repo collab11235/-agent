@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import type { JDStructured, JobConflict } from '../types'
+import type { JDStructured } from '../types'
 
 interface Props {
   text: string
@@ -7,12 +7,16 @@ interface Props {
   busy?: boolean
   onConfirm?: (index: number, choice: string) => boolean
   onEditingChange?: (editing: boolean) => void
+  choice?: { index: number; quote: string } | null
+  onChoiceChange?: (choice: { index: number; quote: string } | null) => void
 }
 
-export function JobRequirementsReview({ text, job, busy, onConfirm, onEditingChange }: Props) {
+export function JobRequirementsReview({ text, job, busy, onConfirm, onEditingChange, choice, onChoiceChange }: Props) {
   const [selected, setSelected] = useState<string[]>([])
-  const [editing, setEditing] = useState<number | null>(null)
-  const [draft, setDraft] = useState('')
+  const [localChoice, setLocalChoice] = useState<Props['choice']>(null)
+  const currentChoice = onChoiceChange ? choice : localChoice
+  const editing = currentChoice?.index
+  const draft = currentChoice?.quote ?? ''
   const [allText, setAllText] = useState(false)
   const source = useRef<HTMLDivElement>(null)
   const conflicts = job.conflicts ?? []
@@ -39,15 +43,10 @@ export function JobRequirementsReview({ text, job, busy, onConfirm, onEditingCha
     return start >= 0 ? [{ start, end: start + quote.length }] : []
   })
   let offset = 0
-  function openChoice(index: number, conflict: JobConflict) {
-    setEditing(index)
-    onEditingChange?.(true)
-    setDraft(conflict.selected ?? '')
-  }
-  function finishChoice() {
-    setEditing(null)
-    setDraft('')
-    onEditingChange?.(false)
+  function changeChoice(next: Props['choice']) {
+    if (onChoiceChange) onChoiceChange(next ?? null)
+    else setLocalChoice(next)
+    onEditingChange?.(Boolean(next))
   }
   return <div className="space-y-4">
     <div className="grid items-start gap-4 lg:grid-cols-[1.1fr_1fr]">
@@ -84,13 +83,14 @@ export function JobRequirementsReview({ text, job, busy, onConfirm, onEditingCha
       {conflict.selected && editing !== index
         ? <div className="flex flex-wrap items-center gap-2 text-sm"><span>已采用：{conflict.selected}</span>
           <button className="history-action" onClick={() => locate(conflict.quotes)}>对照原文</button>
-          {onConfirm && <button className="history-action" disabled={busy} onClick={() => openChoice(index,conflict)}>修改选择</button>}</div>
+          {onConfirm && <button className="history-action" disabled={busy}
+            onClick={() => changeChoice({ index, quote: conflict.selected ?? '' })}>修改选择</button>}</div>
         : <fieldset disabled={busy || !onConfirm} className="space-y-2">
           {conflict.quotes.map(quote => <label key={quote} className="flex items-baseline gap-2 text-sm"><input type="radio" name={'conflict-'+index}
-            checked={editing === index && draft === quote} onChange={() => { setEditing(index); setDraft(quote); onEditingChange?.(true) }} />{quote}</label>)}
+            checked={editing === index && draft === quote} onChange={() => changeChoice({ index, quote })} />{quote}</label>)}
           {onConfirm && <div className="flex items-center gap-2"><button className="work-button work-primary" disabled={editing !== index || !draft}
-            onClick={() => { if (onConfirm(index,draft)) finishChoice() }}>{busy ? '正在更新…' : '确认要求'}</button>
-            {conflict.selected && <button className="work-button" onClick={finishChoice}>取消修改</button>}</div>}
+            onClick={() => { if (onConfirm(index,draft)) changeChoice(null) }}>{busy ? '正在更新…' : '确认要求'}</button>
+            {conflict.selected && <button className="work-button" onClick={() => changeChoice(null)}>取消修改</button>}</div>}
         </fieldset>}
     </section>)}
   </div>

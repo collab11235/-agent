@@ -92,6 +92,8 @@ def main():
             pass
     dsn = f"postgresql://hopewise:{password}@127.0.0.1:{db_port}/postgres"
     os.environ.update(DATABASE_URL=dsn, CACHE_DIR=str(root / "cache"), UPLOAD_DIR=str(root / "uploads"))
+    # The Feishu worker inherits the same database connection and local backend port.
+    os.environ.setdefault("FEISHU_BACKEND_URL", f"http://127.0.0.1:{args.port}")
     with (root / "postgres.log").open("a", encoding="utf-8") as log:
         db = None if existing_db else subprocess.Popen(
             [str(bins / "postgres.exe"), "-D", str(data), "-h", "127.0.0.1", "-p", str(db_port)],

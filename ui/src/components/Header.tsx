@@ -65,14 +65,14 @@ function HeaderStatus() {
   </div>
 }
 
-export function Header({ children }: { children: React.ReactNode }) {
+export function Header({ children, showStatus = true }: { children?: React.ReactNode; showStatus?: boolean }) {
   return <header className="sticky top-0 z-30 bg-slate-900 text-white shadow-md">
     <div className="mx-auto px-4 py-3 sm:px-6 sm:min-h-[68px] flex flex-wrap items-center gap-x-3 gap-y-2">
       <div className="flex items-center gap-3">
         <span className="rounded-lg bg-brand-600 p-2"><FileText aria-hidden="true" size={19} /></span>
         <span className="text-lg font-semibold tracking-tight">简历分析 Agent</span>
       </div>
-      <div className="ml-auto flex items-center gap-3">{children}<HeaderStatus /></div>
+      <div className="ml-auto flex items-center gap-3">{children}{showStatus && <HeaderStatus />}</div>
     </div>
   </header>
 }

@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { isAxiosError } from 'axios'
-import { previewInterviewTranscript } from '../api/client'
-import type { InterviewExchange } from '../types'
+import type { InterviewExchange, TranscriptPreview } from '../types'
+import { interviewFormKey, useInterviewTasks } from './InterviewTasks'
 
 const maxText = 30_000
 const maxFile = 256 * 1024
@@ -18,17 +18,37 @@ function decodeTranscript(bytes: ArrayBuffer) {
 }
 
 
-export function InterviewTranscriptImport({ batchId, candidateId, onImport, onBusyChange }: {
+export function InterviewTranscriptImport({ batchId, candidateId, onImport, onBusyChange, visible }: {
   batchId: string
   candidateId: string
   onImport: (exchanges: InterviewExchange[]) => { added: number; overflow: number }
   onBusyChange: (busy: boolean) => void
+  visible: boolean
 }) {
-  const [text, setText] = useState('')
+  const board = useInterviewTasks()
+  const key = interviewFormKey(batchId, candidateId)
+  const form = board.forms[key]
+  const tasks = board.tasks.filter(row => row.batch_id === batchId && row.candidate_id === candidateId)
+  const task = tasks.find(row => row.kind === 'import')
+  const [text, setText] = useState(form?.text ?? (task && task.status !== 'done' ? task.input.text : '') ?? '')
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
-  const [unresolved, setUnresolved] = useState<string[]>([])
+  const [unresolved, setUnresolved] = useState<string[]>(form?.unresolved ?? [])
   const [busy, setBusy] = useState(false)
+
+  function changeText(value: string) { setText(value); board.saveForm(key, { text: value }) }
+
+  useEffect(() => {
+    if (!visible || !task || tasks[0]?.id !== task.id || task.status !== 'done' || !task.result || form?.appliedImport === task.id) return
+    const result = task.result as TranscriptPreview
+    const { added } = onImport(result.exchanges)
+    setUnresolved(result.unresolved)
+    setText('')
+    const summary = added ? '已加入 ' + added + ' 组问答，请查看和修改后再生成复评。' : '没有新增问答，请查看已有内容。'
+    setNotice([summary, result.warning].filter(Boolean).join(' '))
+    board.saveForm(key, { appliedImport: task.id, unresolved: result.unresolved, text: '' })
+    board.markSeen(task.id)
+  }, [task?.id, task?.status, visible, form?.appliedImport])
 
   async function identify(source: string) {
     if (!source.trim()) return
@@ -42,17 +62,8 @@ export function InterviewTranscriptImport({ batchId, candidateId, onImport, onBu
     setNotice('')
     setUnresolved([])
     try {
-      const result = await previewInterviewTranscript(batchId, candidateId, source.trim(), true)
-      const rows = result.exchanges.filter(row => row.kind === 'interviewer').map(
-        ({ kind, question, answer, reference, matched_question }) =>
-          ({ kind, question, answer, reference, matched_question }),
-      )
-      const { added, overflow } = onImport(rows)
-      setUnresolved(result.unresolved)
-      if (rows.length && !overflow) setText('')
-      const summary = added ? '已加入 ' + added + ' 组问答，可直接修改。'
-        : rows.length ? '没有新增问答。' : '未识别到问答，可手动新增。'
-      setNotice([summary, overflow ? '已达 20 组上限，' + overflow + ' 组未加入。' : '', result.warning].filter(Boolean).join(' '))
+      await board.submit(batchId, candidateId, { kind: 'import', text: source.trim(), use_model: true })
+      setNotice('已提交后台识别，可以关闭窗口继续使用工作台。完成后请先查看问答。')
     } catch (failure) {
       const detail = isAxiosError(failure) ? failure.response?.data?.detail : null
       setError(typeof detail === 'string' ? detail : '识别失败，请检查文本后重试。')
@@ -85,15 +96,17 @@ export function InterviewTranscriptImport({ batchId, candidateId, onImport, onBu
       onBusyChange(false)
       return
     }
-    setText(content)
-    await identify(content)
+    changeText(content)
+    setBusy(false)
+    onBusyChange(false)
+    setNotice('已读取面试记录，请点击“识别问答”。')
   }
 
   return <section className="space-y-3 rounded-xl border border-blue-100 bg-blue-50/50 p-4">
     <label className="block text-sm font-semibold text-slate-900">面试对话
       <textarea className="work-input mt-1 block w-full" value={text} rows={4} maxLength={maxText}
         placeholder={'面试官：你负责哪一步？\n候选人：我负责在发布异常时执行回滚。'}
-        onChange={event => setText(event.target.value)}
+        onChange={event => changeText(event.target.value)}
         onPaste={event => {
           const value = event.clipboardData.getData('text')
           if (!value.trim()) return
@@ -101,8 +114,7 @@ export function InterviewTranscriptImport({ batchId, candidateId, onImport, onBu
           const input = event.currentTarget
           const merged = text.slice(0, input.selectionStart) + value + text.slice(input.selectionEnd)
           if (merged.length > maxText) { setError('文本超过 30,000 字符，请分段导入。'); return }
-          setText(merged)
-          void identify(merged)
+          changeText(merged)
         }} />
     </label>
     <div className="flex flex-wrap gap-2">

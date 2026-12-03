@@ -1,0 +1,1 @@
+"""HopeWise Feishu recruitment bot."""

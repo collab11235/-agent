@@ -7,13 +7,13 @@ class InterviewExchange(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     kind: Literal["interviewer", "candidate"] = "interviewer"
-    question: str = Field(min_length=1, max_length=500)
-    answer: str = Field(default="", max_length=3000)
+    question: str = Field(min_length=1, max_length=30000)
+    answer: str = Field(default="", max_length=30000)
     reference: str = Field(default="", max_length=1500)
     matched_question: str | None = Field(default=None, pattern=r"^(?:personal|common)-[0-9]+$", max_length=40)
 
 
-MAX_INTERVIEW_EXCHANGES = 20
+INTERVIEW_REVIEW_BATCH_SIZE = 20
 MAX_TRANSCRIPT_TURNS_FOR_MODEL = 160
 
 
@@ -54,7 +54,7 @@ class InterviewImportModelOutput(BaseModel):
 
 class InterviewGeneration(BaseModel):
     revision: int = Field(default=0, ge=0)
-    exchanges: list[InterviewExchange] = Field(min_length=1, max_length=MAX_INTERVIEW_EXCHANGES)
+    exchanges: list[InterviewExchange] = Field(min_length=1)
 
 
 class InterviewConfirmation(BaseModel):
@@ -71,7 +71,7 @@ class InterviewManagement(InterviewPublication):
 
 
 class QuestionAssessment(BaseModel):
-    exchange_index: int = Field(ge=1, le=MAX_INTERVIEW_EXCHANGES)
+    exchange_index: int = Field(ge=1)
     status: Literal["supports", "new_evidence", "conflict", "insufficient", "out_of_scope", "unanswered"]
     reason: str = Field(min_length=1, max_length=400)
     quote: str = Field(default="", max_length=500)
@@ -89,7 +89,7 @@ class InterviewSuggestion(BaseModel):
 class InterviewModelOutput(BaseModel):
     dimensions: list[InterviewSuggestion] = Field(default_factory=list, max_length=30)
     follow_ups: list[Annotated[str, Field(min_length=1, max_length=250)]] = Field(default_factory=list, max_length=6)
-    question_assessments: list[QuestionAssessment] = Field(default_factory=list, max_length=MAX_INTERVIEW_EXCHANGES)
+    question_assessments: list[QuestionAssessment] = Field(default_factory=list)
 
 
 class InterviewDimension(BaseModel):

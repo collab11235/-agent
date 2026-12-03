@@ -25,6 +25,16 @@ class Settings(BaseSettings):
     SAVED_JOBS_FILE: str = "./cache/saved_jobs.json"
     DATABASE_URL: str = ""
 
+    # Feishu is opt-in and uses the workbench's PostgreSQL configuration.
+    FEISHU_BOT_ENABLED: bool = False
+    FEISHU_APP_ID: str = ""
+    FEISHU_APP_SECRET: SecretStr = SecretStr("")
+    FEISHU_INTERNAL_TOKEN: SecretStr = SecretStr("")
+    FEISHU_ALLOWED_OPEN_IDS: str = ""
+    FEISHU_ALLOWED_TENANT: str = ""
+    FEISHU_WORKBENCH_URL: str = "http://127.0.0.1:8193"
+    FEISHU_BACKEND_URL: str = "http://127.0.0.1:8193"
+
     # App
     LOG_LEVEL: str = "INFO"
     CORS_ORIGINS: str = "http://localhost:3000,http://localhost:5173"

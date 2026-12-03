@@ -1,0 +1,36 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {"title": "简历分析 Agent｜业务流程", "locale": "zh-CN", "quality_profile": "showcase"},
+  "lanes": [
+    {"id":"hr","label":"招聘顾问"},
+    {"id":"service","label":"系统处理"},
+    {"id":"exception","label":"跳过与待核实","variant":"exception"}
+  ],
+  "mainPath": ["job","upload","queue","parse","screen","evaluate","report","review"],
+  "nodes": [
+    {"id":"job","lane":"hr","col":0,"type":"frontend","label":"确认岗位标准","sublabel":"JD · 评分表 · 初筛条件","width":150},
+    {"id":"upload","lane":"hr","col":1,"type":"frontend","label":"批量上传简历","sublabel":"PDF / DOCX","width":150},
+    {"id":"queue","lane":"service","col":1,"type":"messagebus","label":"入队与去重","sublabel":"批次任务 · 文件摘要","width":150},
+    {"id":"parse","lane":"service","col":2,"type":"backend","label":"逐份解析","sublabel":"原文与来源位置","width":150},
+    {"id":"screen","lane":"service","col":3,"type":"backend","label":"保守初筛","sublabel":"仅明确冲突跳过","width":150},
+    {"id":"evaluate","lane":"service","col":4,"type":"backend","label":"评分与证据核对","sublabel":"维度分 · 原文引用","width":155},
+    {"id":"report","lane":"service","col":5,"type":"database","label":"保存分析报告","sublabel":"历史 · 理由 · 追问","width":150},
+    {"id":"review","lane":"hr","col":5,"type":"frontend","label":"人工复核与面试","sublabel":"问答草稿 → 确认复评","width":160},
+    {"id":"skip","lane":"exception","col":4,"type":"security","label":"跳过完整分析","sublabel":"保留原句与理由","width":150}
+  ],
+  "edges": [
+    {"from":"job","to":"upload"},
+    {"from":"upload","to":"queue","label":"提交批次"},
+    {"from":"queue","to":"parse"},
+    {"from":"parse","to":"screen"},
+    {"from":"screen","to":"evaluate","label":"无明确冲突"},
+    {"from":"screen","to":"skip","label":"冲突且原文可定位","role":"branch"},
+    {"from":"evaluate","to":"report"},
+    {"from":"report","to":"review","label":"报告与面试问题"}
+  ],
+  "cards": [
+    {"dot":"cyan","title":"分析原则","items":["未写到不等于不符合","无原文证据的分项留待人工核实"]},
+    {"dot":"violet","title":"面试后","items":["实际回答与初评逐项对照","草稿经人工确认才更新名单与报告"]}
+  ]
+}

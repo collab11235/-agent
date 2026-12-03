@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>飞书连接 · 设置预览</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f9fafb; color: #0f172a; font: 15px/1.55 system-ui, "Microsoft YaHei", sans-serif; }
+  main { max-width: 1000px; margin: auto; padding: 28px 24px 48px; }
+  a { color: #4338ca; text-underline-offset: 3px; }
+  h1, h2, p { margin: 0; }
+  h1 { font-size: 27px; line-height: 1.35; }
+  h2 { font-size: 19px; }
+  .card { margin-top: 20px; padding: 22px; border: 1px solid #e2e8f0; border-radius: 13px; background: white; box-shadow: 0 1px 2px #0f172a0b; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .between { justify-content: space-between; }
+  .muted { color: #475569; font-size: 14px; }
+  .space { margin-top: 14px; }
+  .pill { border-radius: 999px; padding: 3px 9px; font-size: 13px; font-weight: 650; background: #f1f5f9; color: #334155; }
+  .pill.good { color: #065f46; background: #d1fae5; }
+  .pill.warn { color: #92400e; background: #fef3c7; }
+  .pill.bad { color: #991b1b; background: #fee2e2; }
+  .checks { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px; margin: 16px 0; }
+  .check { border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; }
+  .check span + p { margin-top: 7px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+  label { display: grid; gap: 5px; font-size: 14px; font-weight: 550; }
+  .wide { grid-column: 1 / -1; }
+  input, button, select { font: inherit; }
+  input, select { min-width: 0; width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; background: white; border-radius: 8px; color: #1e293b; }
+  button { border: 1px solid #cbd5e1; border-radius: 8px; background: white; color: #334155; padding: 7px 11px; font-size: 14px; font-weight: 650; cursor: pointer; }
+  button:hover:not(:disabled) { background: #f8fafc; }
+  button.primary { color: white; background: #4f46e5; border-color: #4f46e5; }
+  button.primary:hover:not(:disabled) { background: #4338ca; }
+  button:disabled { opacity: .48; cursor: default; }
+  :focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; }
+  details { border: 1px solid #e2e8f0; border-radius: 10px; padding: 11px 12px; }
+  summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+  .notice { border: 1px solid #bfdbfe; background: #eff6ff; color: #1e3a8a; padding: 10px 12px; border-radius: 8px; }
+  .notice.bad { background: #fef2f2; border-color: #fecaca; color: #991b1b; }
+  .notice.good { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }
+  .divider { border-top: 1px solid #e2e8f0; margin-top: 16px; padding-top: 16px; }
+  .demo label { display: flex; align-items: center; gap: 8px; }
+  .demo select { width: auto; max-width: 100%; padding: 5px 8px; }
+  ol { margin: 8px 0 0; padding-left: 22px; }
+  [hidden] { display: none !important; }
+  @media (max-width: 640px) {
+    main { padding: 17px 12px 32px; }
+    .card { padding: 15px; }
+    .grid, .checks { grid-template-columns: 1fr; }
+    .demo label { flex-wrap: wrap; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <div class="row between demo">
+    <h1>系统设置</h1>
+    <label class="muted">预览场景
+      <select id="scenario">
+        <option value="setup">首次配置</option>
+        <option value="bad">凭证无效</option>
+        <option value="online">在线，等待私聊</option>
+        <option value="offline">监听已断开</option>
+        <option value="done">私聊验收通过</option>
+      </select>
+    </label>
+  </div>
+  <p class="muted space">交互预览，使用虚构资料。请使用示例凭证。页面不会联网或保存填写内容。</p>
+
+  <section class="card" aria-labelledby="heading">
+    <div class="row between">
+      <h2 id="heading">飞书连接</h2>
+      <span class="pill" id="overall">未配置</span>
+    </div>
+    <div class="checks" aria-label="飞书连接状态" aria-live="polite">
+      <div class="check">
+        <div class="row between"><strong>应用凭证</strong><span class="pill" id="credentials">未检测</span></div>
+        <p class="muted" id="credentials-detail">用企业自建应用的 App ID 和 App Secret 检查。</p>
+      </div>
+      <div class="check">
+        <div class="row between"><strong>长连接监听</strong><span class="pill" id="listener">未启动</span></div>
+        <p class="muted" id="listener-detail">由服务器状态确认是否连上飞书。</p>
+      </div>
+      <div class="check">
+        <div class="row between"><strong>私聊收发</strong><span class="pill" id="messages">未验证</span></div>
+        <p class="muted" id="messages-detail">发送验证口令并收到机器人回复后通过。</p>
+      </div>
+    </div>
+    <form id="configuration">
+      <div class="grid">
+        <label>App ID<input id="app" placeholder="cli_…" autocomplete="off"></label>
+        <label>App Secret<input id="secret" type="password" placeholder="在本机输入" autocomplete="new-password"></label>
+        <label class="wide">工作台地址<input id="origin" type="url" value="http://127.0.0.1:8193"></label>
+      </div>
+      <details class="space" id="advanced">
+        <summary>测试范围和审核回调</summary>
+        <div class="grid space">
+          <label>租户标识<input id="tenant" placeholder="测试应用所在租户" autocomplete="off"></label>
+          <label>允许私聊的用户<input id="users" placeholder="一个或多个用户 Open ID" autocomplete="off"></label>
+          <label class="wide">审核登录回调地址<input id="redirect" readonly></label>
+        </div>
+        <button class="space" type="button" id="copy">复制回调地址</button>
+      </details>
+      <div class="row space">
+        <button type="button" id="example">填入示例</button>
+        <button type="button" id="probe">测试凭证</button>
+        <button type="submit" class="primary">保存配置</button>
+      </div>
+    </form>
+    <div class="row divider">
+      <button type="button" class="primary" id="start" disabled>启动监听</button>
+      <button type="button" id="verify" disabled>验证私聊</button>
+    </div>
+    <div class="notice space" id="notice" role="status">先填入示例，再测试凭证并保存。</div>
+    <button type="button" class="space" id="simulate" hidden>模拟收到口令并成功回复</button>
+    <details class="space">
+      <summary>开发者后台怎么配置</summary>
+      <ol class="muted">
+        <li>创建并启用企业自建机器人，设置测试账号的应用可用范围。</li>
+        <li>机器人建立长连接后，在后台保存长连接订阅方式，添加接收消息和卡片回传，然后发布测试版本。</li>
+        <li>要打开网页审核，再登记上方的登录回调。手机审核需要手机能访问的工作台地址。</li>
+      </ol>
+      <p class="space"><a href="https://open.feishu.cn/document/ukTMukTMukTM/uYDNxYjL2QTM24iN0EjN/event-subscription-configure-" target="_blank" rel="noreferrer">飞书长连接配置文档</a></p>
+    </details>
+  </section>
+</main>
+<script>
+  const el = id => document.getElementById(id);
+  const demo = { app: 'cli_demo_hopewise', secret: 'preview-only', tenant: 'tenant_demo', users: 'ou_demo_tester' };
+  const fields = ['app', 'secret', 'tenant', 'users', 'origin'];
+  let state;
+
+  function reset() {
+    state = { saved: false, credential: 'unknown', listening: false, disconnected: false, roundtrip: 'unknown' };
+  }
+  function fillDemo(bad = false) {
+    for (const key of Object.keys(demo)) el(key).value = key === 'secret' && bad ? 'preview-invalid' : demo[key];
+  }
+  function badge(id, label, tone = '') {
+    el(id).className = 'pill' + (tone ? ' ' + tone : '');
+    el(id).textContent = label;
+  }
+  function notice(message, tone = '') {
+    el('notice').className = 'notice space' + (tone ? ' ' + tone : '');
+    el('notice').textContent = message;
+  }
+  function callback() {
+    try {
+      const address = new URL(el('origin').value.trim());
+      const onLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(address.hostname);
+      if (!(address.protocol === 'https:' || (address.protocol === 'http:' && onLoopback)) ||
+          address.pathname !== '/' || address.search || address.hash || address.username || address.password) return '';
+      return address.origin + '/api/job-drafts/auth/callback';
+    } catch { return ''; }
+  }
+  function render() {
+    el('redirect').value = callback();
+    badge('overall', state.listening ? '监听在线' : state.disconnected ? '监听已断开' : state.saved ? '已保存 · 未启动' :
+      el('app').value ? '未保存' : '未配置',
+      state.listening ? 'good' : state.disconnected ? 'warn' : '');
+    badge('credentials', state.credential === 'passed' ? '通过' : state.credential === 'failed' ? '无效' : '未检测',
+      state.credential === 'passed' ? 'good' : state.credential === 'failed' ? 'bad' : '');
+    badge('listener', state.listening ? '在线' : state.disconnected ? '已断开' : '未启动',
+      state.listening ? 'good' : state.disconnected ? 'warn' : '');
+    badge('messages', state.roundtrip === 'passed' ? '收发通过' : state.roundtrip === 'waiting' ? '等待私聊' : '未验证',
+      state.roundtrip === 'passed' ? 'good' : state.roundtrip === 'waiting' ? 'warn' : '');
+    el('start').disabled = !state.saved || state.credential !== 'passed' || state.listening;
+    el('start').textContent = state.disconnected ? '重新启动监听' : '启动监听';
+    el('verify').disabled = !state.listening;
+    el('simulate').hidden = !state.listening || state.roundtrip !== 'waiting';
+    el('messages-detail').textContent = state.roundtrip === 'passed'
+      ? '本次口令已收到，机器人已发送匹配的回复。'
+      : '发送验证口令并收到机器人回复后通过。';
+  }
+  function tryCredentials() {
+    state.credential = el('app').value === demo.app && el('secret').value === demo.secret ? 'passed' : 'failed';
+    if (state.credential === 'passed') notice('模拟凭证通过。保存配置后可启动监听。', 'good');
+    else notice('模拟凭证无效。请使用「填入示例」体验成功的流程。', 'bad');
+    render();
+  }
+  fields.forEach(id => el(id).addEventListener('input', () => {
+    reset();
+    notice('配置已修改，请重新测试凭证并保存。');
+    render();
+  }));
+  el('example').onclick = () => {
+    reset();
+    fillDemo();
+    notice('已填入示例。下一步：测试凭证。');
+    render();
+  };
+  el('probe').onclick = tryCredentials;
+  el('configuration').addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (fields.some(id => !el(id).value.trim()) || !callback()) {
+      el('advanced').open = true;
+      notice('请补全应用凭证、测试范围和有效的工作台地址。', 'bad');
+      return;
+    }
+    if (state.credential !== 'passed') {
+      notice('请先测试凭证，通过后再保存。', 'bad');
+      return;
+    }
+    state.saved = true;
+    notice('模拟配置已保存。下一步：启动监听。', 'good');
+    render();
+  });
+  el('start').onclick = () => {
+    state.listening = true; state.disconnected = false; state.roundtrip = 'unknown';
+    notice('模拟长连接在线。可进行私聊收发验证。', 'good');
+    render();
+  };
+  el('verify').onclick = () => {
+    state.roundtrip = 'waiting';
+    notice('请在飞书机器人私聊发送「连接验收 4827」。预览可点下方按钮模拟收到和发出匹配回复。');
+    render();
+  };
+  el('simulate').onclick = () => {
+    state.roundtrip = 'passed';
+    notice('模拟通过：收到「连接验收 4827」，机器人发回「已收到 4827」。', 'good');
+    render();
+  };
+  el('copy').onclick = async () => {
+    const target = el('redirect');
+    if (!target.value) { notice('请先填写有效的工作台地址。', 'bad'); return; }
+    try {
+      await navigator.clipboard.writeText(target.value);
+      notice('已复制审核登录回调地址。', 'good');
+    } catch {
+      target.focus(); target.select();
+      notice('回调地址已选中。按 Ctrl+C 复制。');
+    }
+  };
+  el('scenario').onchange = () => {
+    reset();
+    el('origin').value = 'http://127.0.0.1:8193';
+    const name = el('scenario').value;
+    if (name === 'setup') {
+      for (const key of Object.keys(demo)) el(key).value = '';
+      notice('先填入示例，再测试凭证并保存。');
+    } else {
+      fillDemo(name === 'bad');
+      if (name === 'bad') { tryCredentials(); return; }
+      state.saved = true; state.credential = 'passed';
+      state.listening = name !== 'offline'; state.disconnected = name === 'offline';
+      if (name === 'done') {
+        state.roundtrip = 'passed';
+        notice('本次演示收到私聊口令，并发送了匹配的机器人回复。', 'good');
+      } else if (name === 'online') {
+        notice('监听在线。点「验证私聊」继续。', 'good');
+      } else {
+        notice('模拟监听断开。重新启动后重新验证私聊。', 'bad');
+      }
+    }
+    render();
+  };
+  reset();
+  render();
+</script>
+</body>
+</html>

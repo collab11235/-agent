@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {"title": "简历分析 Agent｜整体设计", "locale": "zh-CN", "quality_profile": "showcase"},
+  "components": [
+    {"id":"hr","type":"external","label":"招聘顾问","sublabel":"确认岗位 · 复核结果","pos":[45,310],"size":[150,68]},
+    {"id":"ui","type":"frontend","label":"Web 工作台","sublabel":"React · 上传与历史看板","pos":[260,310],"size":[175,68]},
+    {"id":"api","type":"backend","label":"FastAPI 接口","sublabel":"岗位配置 · 上传 · 复评","pos":[520,310],"size":[175,68]},
+    {"id":"queue","type":"messagebus","label":"批次任务队列","sublabel":"PostgreSQL 持久任务","pos":[790,150],"size":[180,68]},
+    {"id":"worker","type":"backend","label":"批量编排器","sublabel":"去重 · 并发 · 进度","pos":[790,310],"size":[180,68]},
+    {"id":"graph","type":"backend","label":"单份简历工作流","sublabel":"解析/初筛 → 评估/证据","pos":[1060,310],"size":[190,68]},
+    {"id":"model","type":"external","label":"模型 API","sublabel":"岗位 · 初筛 · 综合评估","pos":[1060,150],"size":[190,68]},
+    {"id":"db","type":"database","label":"PostgreSQL 历史库","sublabel":"岗位 · 报告 · 复核记录","pos":[790,485],"size":[180,68]}
+  ],
+  "connections": [
+    {"from":"hr","to":"ui","label":"操作与核对"},
+    {"from":"ui","to":"api","label":"HTTP / WebSocket"},
+    {"from":"api","to":"queue","label":"提交批次"},
+    {"from":"queue","to":"worker","label":"领取任务","labelDy":24},
+    {"from":"worker","to":"graph","label":"逐份处理"},
+    {"from":"graph","to":"model","label":"模型调用"},
+    {"from":"worker","to":"db","label":"保存批次结果","labelDy":24}
+  ],
+  "cards": [
+    {"dot":"cyan","title":"岗位标准先确认","items":["同一批简历共用岗位与评分表","每份简历独立分析和记录状态"]},
+    {"dot":"emerald","title":"人工负责最后判断","items":["原文证据与分析结果可核对","面试复评先出草稿，确认后同步"]}
+  ]
+}

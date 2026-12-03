@@ -105,6 +105,12 @@ export function HistoryDashboard({ initialBatch = '', revision = 0 }: { initialB
   }
 
   useEffect(() => {
+    const update = () => { void refresh().catch(() => setMessage('复评已发布，历史列表暂时未能刷新。')) }
+    window.addEventListener('interview-published', update)
+    return () => window.removeEventListener('interview-published', update)
+  }, [])
+
+  useEffect(() => {
     let active = true
     let timer: number | undefined
     const deadline = Date.now() + 180_000

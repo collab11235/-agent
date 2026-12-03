@@ -3,6 +3,7 @@ import { isAxiosError } from 'axios'
 import { Loader2 } from 'lucide-react'
 import { api, listSavedJobs } from '../api/client'
 import type { SavedJobSummary, ScoreLines } from '../types'
+import { FeishuSettings } from './FeishuSettings'
 
 type ModelSummary = { base_url: string; model: string; has_api_key: boolean }
 type Notice = { text: string; error?: boolean }
@@ -351,6 +352,7 @@ export function Settings() {
       <ScoreLineSettings readOnly={readOnly} />
       <ModelSettings readOnly={readOnly} />
       <McpSettings readOnly={readOnly} />
+      <FeishuSettings readOnly={readOnly} />
     </main>
   )
 }

@@ -32,6 +32,64 @@ def preview_client(monkeypatch):
     return TestClient(app), f'/api/history/{batch_id}/candidates/{candidate_id}/interview/import'
 
 
+def test_long_import_keeps_every_exchange_and_source(monkeypatch):
+    client, url = preview_client(monkeypatch)
+    text = '\n'.join(f'面试官：问题{i}？\n候选人：回答{i}。' for i in range(1, 46))
+    for use_model in (False, True):
+        with client:
+            response = client.post(url, json={'text': text, 'use_model': use_model})
+        assert response.status_code == 200
+        body = response.json()
+        assert len(body['exchanges']) == 45
+        assert body['warning'] is None
+        assert not body['unresolved']
+        assert body['exchanges'][-1]['answer'] == '回答45。'
+        assert body['exchanges'][-1]['start_line'] == 89
+
+
+def test_interviewer_prompt_without_question_mark_is_preserved(monkeypatch):
+    client, url = preview_client(monkeypatch)
+    with client:
+        body = client.post(url, json={'text': '面试官：请从最熟悉的项目开始讲。\n候选人：我负责资料检索。'}).json()
+    assert len(body['exchanges']) == 1
+    assert body['exchanges'][0]['answer'] == '我负责资料检索。'
+
+
+def test_model_import_batches_more_than_160_turns_without_losing_positions(monkeypatch):
+    client, url = preview_client(monkeypatch)
+    monkeypatch.setattr(routes, 'get_model_config', lambda: ModelConfig('https://example.invalid', 'demo', 'token'))
+    monkeypatch.setattr(routes, 'build_chain', lambda *args: None)
+    calls = []
+
+    async def classify(chain, inputs):
+        import json
+        turns = json.loads(inputs['turns_json'])
+        calls.append(len(turns))
+        return {'turns': [{'index': turn['index'], 'type': 'interviewer_question' if turn['speech'].endswith('？')
+                          else 'candidate'} for turn in turns]}
+
+    monkeypatch.setattr(routes, 'invoke_with_retry', classify)
+    text = '\n'.join(f'问题{i}？\n回答{i}。' for i in range(1, 86))
+    with client:
+        response = client.post(url, json={'text': text, 'use_model': True})
+    assert response.status_code == 200
+    body = response.json()
+    assert calls == [160, 10]
+    assert len(body['exchanges']) == 85
+    assert body['exchanges'][-1]['source_text'] == '问题85？\n回答85。'
+    assert body['exchanges'][-1]['start_line'] == 169
+    assert not body['unresolved']
+
+
+def test_import_exactly_at_limit_has_no_overflow_warning(monkeypatch):
+    client, url = preview_client(monkeypatch)
+    text = '\n'.join(f'面试官：问题{i}？\n候选人：回答{i}。' for i in range(1, 21))
+    with client:
+        body = client.post(url, json={'text': text}).json()
+    assert len(body['exchanges']) == 20
+    assert body['warning'] is None
+
+
 def test_transcript_preview_preserves_roles_order_and_original_words(monkeypatch):
     client, url = preview_client(monkeypatch)
     with client:

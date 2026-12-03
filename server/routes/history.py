@@ -25,10 +25,12 @@ from agents.interview_import import (
     transcript_turns,
 )
 from agents.interview_reassessment import interview_draft
+from server.interview_tasks import report_progress
 from agents.llm_client import build_chain, invoke_with_retry
 from core.config import get_settings
 from core.model_settings import ModelSettingsError, get_model_config, use_model_config
 from models.interview import (
+    INTERVIEW_REVIEW_BATCH_SIZE,
     MAX_TRANSCRIPT_TURNS_FOR_MODEL,
     ConfirmedInterview,
     InterviewConfirmation,
@@ -324,11 +326,9 @@ async def preview_interview_import(key: UUID, candidate_id: UUID, request: Inter
     matches = report_questions(candidate.analysis)
     lines = request.text.splitlines()
     turns = transcript_turns(lines, matches)
+    await report_progress("正在识别问答", 0, len(turns))
     preview = assemble_preview(lines, turns, matches)
     if not request.use_model or all(turn.type != "unknown" for turn in turns):
-        return preview
-    if len(turns) > MAX_TRANSCRIPT_TURNS_FOR_MODEL:
-        preview.warning = "转写段落过多，已保留规则预览。可分段识别或手动整理。"
         return preview
 
     try:
@@ -336,12 +336,18 @@ async def preview_interview_import(key: UUID, candidate_id: UUID, request: Inter
         if not config.has_api_key:
             preview.warning = "尚未配置模型 API，未识别原文可手动整理。"
             return preview
-        async with asyncio.timeout(45):
-            with use_model_config(config):
-                raw = await invoke_with_retry(build_chain("interview_import", InterviewImportModelOutput), {
-                    "turns_json": json.dumps(model_turn_data(turns), ensure_ascii=False),
-                })
-        classified = apply_classifications(turns, InterviewImportModelOutput.model_validate(raw))
+        classified = list(turns)
+        with use_model_config(config):
+            for start in range(0, len(turns), MAX_TRANSCRIPT_TURNS_FOR_MODEL):
+                chunk = turns[start:start + MAX_TRANSCRIPT_TURNS_FOR_MODEL]
+                if all(turn.type != "unknown" for turn in chunk):
+                    continue
+                async with asyncio.timeout(45):
+                    raw = await invoke_with_retry(build_chain("interview_import", InterviewImportModelOutput), {
+                        "turns_json": json.dumps(model_turn_data(chunk), ensure_ascii=False),
+                    })
+                classified[start:start + len(chunk)] = apply_classifications(chunk, InterviewImportModelOutput.model_validate(raw))
+                await report_progress("正在识别问答", start + len(chunk), len(turns))
     except Exception:
         preview.warning = "模型识别未完成，已保留规则预览和待手动整理的原文。"
         return preview
@@ -352,6 +358,36 @@ async def preview_interview_import(key: UUID, candidate_id: UUID, request: Inter
         return preview
     model_preview.method = "model"
     return model_preview
+
+
+async def _review_interview(job: dict, rubric: list, exchanges: list) -> InterviewModelOutput:
+    async def review(rows, *, aggregate=False):
+        async with asyncio.timeout(90):
+            raw = await invoke_with_retry(build_chain("interview_reassessment", InterviewModelOutput), {
+                "job_json": json.dumps(job, ensure_ascii=False),
+                "rubric_json": json.dumps(rubric, ensure_ascii=False),
+                "exchanges_json": json.dumps(rows, ensure_ascii=False),
+                "review_mode": "aggregate" if aggregate else "questions",
+            })
+        return InterviewModelOutput.model_validate(raw)
+
+    if len(exchanges) <= INTERVIEW_REVIEW_BATCH_SIZE:
+        await report_progress("正在逐题复评", 0, len(exchanges))
+        return await review(exchanges)
+    assessments = []
+    for start in range(0, len(exchanges), INTERVIEW_REVIEW_BATCH_SIZE):
+        chunk = exchanges[start:start + INTERVIEW_REVIEW_BATCH_SIZE]
+        await report_progress("正在逐题复评", start, len(exchanges))
+        output = await review(chunk)
+        indices = [row.exchange_index for row in output.question_assessments]
+        expected = {row["index"] for row in chunk}
+        if len(indices) != len(expected) or set(indices) != expected:
+            raise ValueError("逐题复核未覆盖本批全部问答，请重试。")
+        assessments.extend(output.question_assessments)
+        await report_progress("正在逐题复评", start + len(chunk), len(exchanges))
+    await report_progress("正在汇总评分", len(exchanges), len(exchanges))
+    combined = await review(exchanges, aggregate=True)
+    return combined.model_copy(update={"question_assessments": assessments})
 
 
 @router.post("/{key}/candidates/{candidate_id}/interview", response_model=InterviewRecord)
@@ -381,7 +417,7 @@ async def _generate_interview(key: UUID, candidate_id: UUID, request: InterviewG
         for index, row in enumerate(request.exchanges, 1) if row.kind == "interviewer" and row.answer
     ]
     job = {"role": batch["role"], "jd": (batch.get("configuration") or {}).get("job_description", "")}
-    payload = {"policy": "interview-questions-v2", "job": job, "rubric": rubric, "score_lines": batch["score_lines"],
+    payload = {"policy": "interview-questions-v3-long", "job": job, "rubric": rubric, "score_lines": batch["score_lines"],
                "exchanges": [[row.kind, *(" ".join(value.split()) for value in (row.question, row.answer, row.reference))]
                              for row in request.exchanges]}
     input_key = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -399,14 +435,8 @@ async def _generate_interview(key: UUID, candidate_id: UUID, request: InterviewG
         if not config.has_api_key:
             raise HTTPException(422, "请在设置页先配置模型 API。")
         try:
-            async with asyncio.timeout(90):
-                with use_model_config(config):
-                    raw = await invoke_with_retry(build_chain("interview_reassessment", InterviewModelOutput), {
-                        "job_json": json.dumps(job, ensure_ascii=False),
-                        "rubric_json": json.dumps(rubric, ensure_ascii=False),
-                        "exchanges_json": json.dumps(exchanges, ensure_ascii=False),
-                    })
-            output = InterviewModelOutput.model_validate(raw)
+            with use_model_config(config):
+                output = await _review_interview(job, rubric, exchanges)
         except Exception:
             raise HTTPException(502, "生成面试复评失败，请检查模型配置后重试。") from None
         draft = interview_draft(analysis, request.exchanges, output).model_copy(update={"input_key": input_key})

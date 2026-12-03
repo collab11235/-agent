@@ -49,12 +49,14 @@ def _directory() -> Path:
     return Path(get_settings().CACHE_DIR) / "model-settings"
 
 
-def _cipher(*, create_key: bool = False) -> Fernet:
+def settings_cipher(*, create_key: bool = False) -> Fernet:
+    """Use the workbench's existing encryption key for protected settings."""
     configured_key = get_settings().MODEL_SETTINGS_ENCRYPTION_KEY.get_secret_value()
     if configured_key:
         return Fernet(configured_key.encode())
     key_path = _directory() / "key"
     if create_key and not key_path.exists():
+        key_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         # Publish the completed file without replacing a key written by another process.
         with NamedTemporaryFile(dir=key_path.parent, delete=False) as stream:
             temp_path = Path(stream.name)
@@ -78,7 +80,7 @@ def load_model_config() -> ModelConfig:
     except OSError:
         raise ModelSettingsError("无法读取模型配置。") from None
     try:
-        return ModelConfig(**json.loads(_cipher().decrypt(encrypted)))
+        return ModelConfig(**json.loads(settings_cipher().decrypt(encrypted)))
     except (InvalidToken, OSError, TypeError, ValueError):
         raise ModelSettingsError("无法解密模型配置，请检查服务端的加密密钥。") from None
 
@@ -91,7 +93,7 @@ def store_model_config(config: ModelConfig) -> None:
     directory = _directory()
     try:
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        encrypted = _cipher(create_key=not (directory / "provider.enc").exists()).encrypt(
+        encrypted = settings_cipher(create_key=not (directory / "provider.enc").exists()).encrypt(
             json.dumps(asdict(config)).encode()
         )
         with NamedTemporaryFile(dir=directory, delete=False) as stream:

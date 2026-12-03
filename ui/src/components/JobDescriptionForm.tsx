@@ -6,7 +6,10 @@ import { JobBatchParser } from './JobBatchParser'
 import { useJobTasks, type JobTask } from './JobParseTasks'
 import { ChevronRight, Loader2, Plus, Trash2 } from 'lucide-react'
 import { usePrescreenDraft } from './usePrescreenDraft'
-import { deleteSavedJob, getSavedJob, listSavedJobs, parseJD, previewJD, saveJobProfile } from '../api/client'
+import {
+  deferFeishuJobDraft, deleteSavedJob, feishuDraftLogin, getSavedJob, listSavedJobs, parseFeishuJobDraft, parseJD,
+  prescreenFeishuJobDraft, previewFeishuJobDraft, previewJD, saveFeishuJobDraft, saveJobProfile, type JobDraftEdits,
+} from '../api/client'
 import type {
   JDStructured,
   SavedJobSummary,
@@ -17,6 +20,7 @@ import type {
 
 interface Props {
   newJobRequest?: number
+  draftOnly?: boolean
   onParsed: (jdText: string, structured: JDStructured, schema: ScoringSchema, savedName?: string, interviewFocus?: string, hardGates?: string[], overrideHardGates?: boolean) => void
   onProceed: (schema: ScoringSchema) => void
 }
@@ -64,9 +68,10 @@ export function JobDescriptionForm(props: Props) {
   const { tasks, current } = useJobTasks()
   const revision = tasks.filter(task => task.state === '已保存').length
   return <>
-    <JobForm {...props} revision={revision} />
-    {tasks.filter(task => task.result && task.state === '待审查').map(task =>
-      <JobForm key={task.id} {...props} newJobRequest={0} review={task} visible={current === task.id} />)}
+    {!props.draftOnly && <JobForm {...props} revision={revision} />}
+    {tasks.filter(task => task.result && task.state === '待审查' && Boolean(task.draft) === Boolean(props.draftOnly)).map(task =>
+      <JobForm key={task.draft ? `${task.id}:${task.draft.revision}` : task.id}
+        {...props} newJobRequest={0} review={task} visible={current === task.id} />)}
   </>
 }
 
@@ -102,16 +107,21 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
   const [saveName, setSaveName] = useState('')
   const [saveLoading, setSaveLoading] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [saveStatus, setSaveStatus] = useState<number>()
+  const [deferring, setDeferring] = useState(false)
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null)
   const [interviewFocus, setInterviewFocus] = useState('')
   const [summary, setSummary] = useState('')
   const [requiredSkills, setRequiredSkills] = useState('')
-  const screen = usePrescreenDraft()
+  const draft = review?.draft
+  const screen = usePrescreenDraft(draft ? (text, conflicts, signal) => prescreenFeishuJobDraft(draft.id, text, conflicts, signal) : undefined)
   const { text: screenText, busy: screenBusy, note: screenNote } = screen
   const scoreRequest = useRef<AbortController>()
   const updateTimer = useRef<number>()
   const [queuedSave, setQueuedSave] = useState(false)
   const [editingChoice, setEditingChoice] = useState(false)
+  const [pendingChoice, setPendingChoice] = useState<JobDraftEdits['pending_choice']>(null)
+  const [parseProof, setParseProof] = useState('')
   const activeQuestion = useRef(0)
   const questionPosition = useRef<{ node: HTMLElement; top: number; scroll: HTMLElement }>()
   function rememberQuestionPosition() {
@@ -188,6 +198,7 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
   const applyParsedJD = (text: string, structured: JDStructured, schema: ScoringSchema, brief = '', focus = '', saved = false) => {
     cancelUpdates()
     setEditingChoice(false)
+    setPendingChoice(null)
     setScoreUpdated(false)
     setResolving(false)
     humanFields.current = { summary: false, skills: false }
@@ -203,11 +214,19 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
     setNewDim(EMPTY_NEW_DIM)
     setAddError(null)
     setSaveError(null)
+    setSaveStatus(undefined)
     setSaveSuccess(null)
     setSaveName(structured.role_title)
     setSummary(brief)
     setInterviewFocus(focus)
     setRequiredSkills(structured.required_skills.join('\n'))
+  }
+
+  async function parseForEditor(text: string, conflicts?: JDStructured['conflicts'], proof = '', signal?: AbortSignal) {
+    if (!draft) return parseJD(text, conflicts, signal)
+    const response = await parseFeishuJobDraft(draft.id, text, conflicts, proof, signal)
+    if (!signal?.aborted) setParseProof(response.parse_proof)
+    return response.result
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -229,7 +248,7 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
     setSaveError(null)
     setSaveSuccess(null)
     try {
-      const res = await parseJD(jdText)
+      const res = await parseForEditor(jdText)
       revealParsed.current = true
       if (preview) {
         setPreview({ ...preview, citations: res.structured.citations, conflicts: res.structured.conflicts })
@@ -320,19 +339,76 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
     setSaveSuccess(null)
   }
 
-  // A deferred review keeps its own edits when the interviewer chooses 稍后审查.
   useEffect(() => {
-    if (!review?.result) return
+    if (!review?.result || (draft && !visible)) return
     revealParsed.current = true
     const result = review.result
     applyParsedJD(review.text, result.structured, result.scoring_schema, result.summary)
     setEditorOpen(true)
+    setParseProof(draft?.parse_proof ?? '')
+    const edits = draft?.review_edits
+    if (edits) {
+      setJdText(edits.jd_text)
+      setPreview(edits.preview)
+      setDims(edits.dimensions)
+      setScoreSource(edits.score_source)
+      setAnchorDrafts(new Map(Object.entries(edits.anchor_drafts)))
+      setSaveName(edits.save_name)
+      setSummary(edits.summary)
+      setInterviewFocus(edits.interview_focus)
+      setRequiredSkills(edits.required_skills)
+      setHardGateText(edits.hard_gates)
+      screen.edit(edits.prescreen_text)
+      setSkipUnrelated(edits.skip_unrelated)
+      setPendingChoice(edits.pending_choice)
+      setEditingChoice(Boolean(edits.pending_choice))
+      setParseProof(edits.parse_proof)
+      humanFields.current = { summary: true, skills: true }
+      if (edits.new_dimension) {
+        setShowAddForm(true)
+        setNewDim(edits.new_dimension)
+      }
+      const conflicts = edits.preview?.conflicts ?? []
+      if (edits.needs_score_update && conflicts.length && conflicts.every(item => item.selected)) {
+        updateScore(conflicts, edits.jd_text, edits.parse_proof)
+      }
+      return
+    }
     const timer = window.setTimeout(() => void screen.generate(review.text, result.structured.conflicts ?? []), 0)
     return () => window.clearTimeout(timer)
-  }, [review?.id])
+  }, [review?.id, draft ? visible : undefined])
 
-  function closeEditor() {
+  function presentSaveError(err: unknown, fallback: string) {
+    const detail = err instanceof AxiosError ? err.response?.data?.detail : undefined
+    setSaveStatus(err instanceof AxiosError ? err.response?.status : undefined)
+    setSaveError(typeof detail === 'string' ? detail : fallback)
+  }
+
+  async function closeEditor() {
+    if (saveLoading) return
     setQueuedSave(false)
+    if (draft) {
+      setSaveError(null)
+      setSaveStatus(undefined)
+      setSaveLoading(true)
+      setDeferring(true)
+      try {
+        const edits: JobDraftEdits = {
+          jd_text: jdText, preview, dimensions: dims, score_source: scoreSource ?? null,
+          anchor_drafts: Object.fromEntries(anchorDrafts), save_name: saveName, summary, interview_focus: interviewFocus,
+          required_skills: requiredSkills, hard_gates: hardGateText, prescreen_text: screenText, skip_unrelated: skipUnrelated,
+          needs_score_update: resolving || Boolean(resolutionError), pending_choice: pendingChoice, parse_proof: parseProof,
+          new_dimension: showAddForm ? newDim : null,
+        }
+        jobs.stageDraft(await deferFeishuJobDraft(draft.id, draft.revision, edits), false)
+      } catch (err) {
+        presentSaveError(err, '暂存审查失败，当前编辑仍保留在窗口中。')
+      } finally {
+        setSaveLoading(false)
+        setDeferring(false)
+      }
+      return
+    }
     setEditingChoice(false)
     if (review) jobs.later()
     else setEditorOpen(false)
@@ -341,7 +417,7 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
   async function handleQuickPreview() {
     setQuickLoading(true)
     setError(null)
-    try { setQuick(await previewJD(jdText)) }
+    try { setQuick(await (draft ? previewFeishuJobDraft(draft.id, jdText) : previewJD(jdText))) }
     catch { setError('快速提取失败。') }
     finally { setQuickLoading(false) }
   }
@@ -392,7 +468,7 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
     setShowAddForm(false)
   }
 
-  function updateScore(conflicts: NonNullable<JDStructured['conflicts']>) {
+  function updateScore(conflicts: NonNullable<JDStructured['conflicts']>, text = jdText, proof = parseProof) {
     cancelUpdates()
     setQueuedSave(false)
     const request = new AbortController()
@@ -403,7 +479,7 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
     // Coalesce quick corrections before sending the expensive analysis request.
     updateTimer.current = window.setTimeout(async () => {
       try {
-        const res = await parseJD(jdText, conflicts, request.signal)
+        const res = await parseForEditor(text, conflicts, proof, request.signal)
         if (request.signal.aborted) return
         rememberQuestionPosition()
         setPreview(res.structured)
@@ -475,9 +551,10 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
     if (!preview || blocked || resolving || saveLoading) return
     setSaveLoading(true)
     setSaveError(null)
+    setSaveStatus(undefined)
     setSaveSuccess(null)
     try {
-      const job = await saveJobProfile({
+      const profile = {
         name: saveName,
         jd_text: jdText,
         structured: structuredForUse(preview),
@@ -485,7 +562,9 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
         summary,
         interview_focus: interviewFocus,
         hard_gates: hardGates,
-      }, editingSavedJob && editingSavedJob === saveName.trim() ? editingSavedJob : undefined)
+      }
+      const job = draft ? await saveFeishuJobDraft(draft.id, draft.revision, profile, parseProof) :
+        await saveJobProfile(profile, editingSavedJob && editingSavedJob === saveName.trim() ? editingSavedJob : undefined)
       setSaveSuccess(`已保存「${job.name}」，下次可直接加载。`)
       setEditingSavedJob(job.name)
       setSavedText(job.jd_text)
@@ -496,13 +575,7 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
       }
       return job
     } catch (err: unknown) {
-      if (err instanceof AxiosError) {
-        const detail = err.response?.data?.detail
-        setSaveError(typeof detail === 'string' ? detail : '保存岗位失败，请检查填写内容后重试。')
-      } else {
-        const msg = '保存岗位失败，请重试。'
-        setSaveError(msg)
-      }
+      presentSaveError(err, '保存岗位失败，请检查填写内容后重试。')
     } finally {
       setSaveLoading(false)
     }
@@ -581,16 +654,21 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
       {editorOpen && (!review || visible) && <WorkbenchDialog title={review ? '岗位解析审查' : editingSavedJob ? '编辑岗位' : '新建岗位'}
         wide
         description="已有解析可直接调整；只在岗位原文变化后重新提取。"
-        busy={loading || quickLoading || saveLoading} onClose={closeEditor}
+        busy={loading || quickLoading || saveLoading} onClose={() => void closeEditor()}
         footer={<>
           <div role="status" className="mr-auto self-center text-sm text-slate-700">
             {saveError || blocked || (queuedSave ? '评分表更新后将自动保存。' : resolving ? '正在按已确认的要求更新评分表。' : screenBusy ? '初筛建议生成中，可保存当前已填写的条件。' : '')}
             {resolutionError && <button type="button" className="ml-2 underline" onClick={() => updateScore(preview?.conflicts ?? [])}>重试评分更新</button>}
+            {draft && saveStatus === 401 && <a className="ml-2 underline" href={feishuDraftLogin(draft.id)} target="_blank" rel="noreferrer">重新登录飞书</a>}
+            {draft && saveStatus === 409 && saveError?.includes('重新加载') &&
+              <button type="button" className="ml-2 underline" onClick={() => window.location.reload()}>重新加载草稿</button>}
           </div>
           {queuedSave && <button type="button" className="work-button" onClick={() => setQueuedSave(false)}>取消自动保存</button>}
-          <button className="work-button" onClick={closeEditor} disabled={loading || quickLoading || saveLoading}>{review ? '稍后审查' : '取消'}</button>
+          <button className="work-button" onClick={() => void closeEditor()} disabled={loading || quickLoading || saveLoading}>
+            {deferring ? '正在暂存…' : review ? '稍后审查' : '取消'}
+          </button>
           <button className="work-button work-primary" disabled={Boolean(blocked) || saveLoading || queuedSave}
-            onClick={() => resolving ? setQueuedSave(true) : void handleSaveJob()}>{saveLoading ? '正在保存…' : queuedSave ? '等待评分表' : resolving ? '更新完成后保存' : review ? '确认并保存岗位' : '保存岗位'}</button></>}>
+            onClick={() => resolving ? setQueuedSave(true) : void handleSaveJob()}>{saveLoading && !deferring ? '正在保存…' : queuedSave ? '等待评分表' : resolving ? '更新完成后保存' : review ? '确认并保存岗位' : '保存岗位'}</button></>}>
       <div onChangeCapture={() => setQueuedSave(false)}>
       <fieldset disabled={saveLoading} className="min-w-0">
       <form onSubmit={handleSubmit} className="work-card space-y-4">
@@ -602,6 +680,9 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
             screen.reset([], false)
             setResolving(false)
             setResolutionError('')
+            setEditingChoice(false)
+            setPendingChoice(null)
+            setParseProof('')
             setJdText(e.target.value)
             setPreview(null)
             setQuick(null)
@@ -646,6 +727,7 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
         <div className="mt-8 space-y-4">
           <h3 ref={resultHeading} tabIndex={-1} className="work-heading scroll-mt-4">{preview.role_title}</h3>
           <JobRequirementsReview text={jdText} job={{ ...preview, required_skills: nonEmptyLines(requiredSkills) }} busy={loading || saveLoading} onConfirm={confirmRequirement}
+            choice={draft ? pendingChoice : undefined} onChoiceChange={draft ? setPendingChoice : undefined}
             onEditingChange={editing => { setEditingChoice(editing); if (editing) setQueuedSave(false) }} />
           <section className="work-card space-y-2">
             <div className="flex items-center justify-between gap-2"><h3 className="work-heading">自动初筛</h3>
@@ -893,7 +975,7 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
             )}
           </div>
 
-          <div className="flex justify-end">
+          {!draft && <div className="flex justify-end">
             <button
               type="button"
               onClick={handleProceed}
@@ -902,7 +984,7 @@ function JobForm({ onParsed, onProceed, newJobRequest = 0, revision = 0, review,
             >
               {preview.conflicts?.length ? '保存并上传简历' : '确认配置，上传简历'} <ChevronRight className="w-4 h-4" />
             </button>
-          </div>
+          </div>}
         </div>
       )}
       </div>

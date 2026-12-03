@@ -9,7 +9,9 @@ system_template: |
   对每条提供实际回答的面试官问答，在 question_assessments 输出一条短结论和理由，即使不调分也要解释。status 可选 supports（支持原证据）、new_evidence（补充了新证据）、conflict（与原证据冲突）、insufficient（证据不足）、out_of_scope（与岗位评分无关）。
   结论为 supports、new_evidence 或 conflict 时必须给出答复原文 quote。dimension_names 指向原岗位评分维度键；多道问答支持同一维度时都注明该维度，但该维度在 dimensions 仍只评分一次。单题理由写一到两句，避免重复描述。
   输出最多六条仍值得核实的问题。仅输出 JSON。
+  review_mode 为 aggregate 时，结合全部问答统一评定每个维度，禁止累加各批分数；只输出 dimensions 和 follow_ups，question_assessments 留空。其他模式必须逐题输出 question_assessments，编号严格沿用输入的 index，可能大于 20。
 human_template: |
+  本次任务模式：{review_mode}
   岗位：{job_json}
   原岗位各维度及证据：{rubric_json}
   面试实际问答：{exchanges_json}

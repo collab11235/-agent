@@ -26,6 +26,8 @@ services:
       - CACHE_DIR=/data/cache
       - UPLOAD_DIR=/data/uploads
       - DATABASE_URL=postgresql://hopewise:${HOPEWISE_DB_PASSWORD}@postgres:5432/hopewise
+      - FEISHU_BACKEND_URL=http://127.0.0.1:8000
+      - FEISHU_WORKBENCH_URL=${FEISHU_WORKBENCH_URL:-http://127.0.0.1:8088}
       - CORS_ORIGINS=http://localhost,http://localhost:80,http://frontend
     volumes:
       - ai_afs_cache:/data/cache

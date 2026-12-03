@@ -44,6 +44,68 @@ export async function deleteSavedJob(name: string) {
   await api.delete(`/api/jobs/saved/${encodeURIComponent(name)}`)
 }
 
+export type JobDraftEdits = {
+  jd_text: string
+  preview: JDStructured | null
+  dimensions: ScoringSchema['dimensions']
+  score_source: ScoringSchema['generation_source']
+  anchor_drafts: Record<string, string>
+  save_name: string
+  summary: string
+  interview_focus: string
+  required_skills: string
+  hard_gates: string
+  prescreen_text: string
+  skip_unrelated: boolean
+  needs_score_update: boolean
+  pending_choice: { index: number; quote: string } | null
+  new_dimension: { label: string; description: string; max_points: string } | null
+  parse_proof: string
+}
+
+export type FeishuJobDraft = {
+  id: string
+  revision: number
+  original_text: string
+  status: 'parsing' | 'review' | 'failed' | 'saved'
+  parsed: Awaited<ReturnType<typeof parseJD>> | null
+  parse_proof: string
+  error: string | null
+  review_edits: JobDraftEdits | null
+  saved_job_name: string | null
+}
+
+// Feishu review uses cookies scoped to this draft on the workbench origin.
+const draftApi = axios.create()
+const draftUrl = (id: string) => `/api/job-drafts/${encodeURIComponent(id)}`
+export const feishuDraftLogin = (id: string) => draftUrl(id) + '/auth'
+
+export async function getFeishuJobDraft(id: string, signal?: AbortSignal) {
+  return (await draftApi.get<FeishuJobDraft>(draftUrl(id), { signal })).data
+}
+
+export async function deferFeishuJobDraft(id: string, revision: number, edits: JobDraftEdits) {
+  return (await draftApi.patch<FeishuJobDraft>(draftUrl(id), { revision, edits })).data
+}
+
+export async function parseFeishuJobDraft(id: string, jdText: string, conflicts?: JDStructured['conflicts'], parseProof = '', signal?: AbortSignal) {
+  return (await draftApi.post<{ result: Awaited<ReturnType<typeof parseJD>>; parse_proof: string }>(draftUrl(id) + '/parse',
+    { jd_text: jdText, conflicts, parse_proof: parseProof }, { signal, timeout: 190000 })).data
+}
+
+export async function previewFeishuJobDraft(id: string, jdText: string) {
+  return (await draftApi.post<JDStructured>(draftUrl(id) + '/preview', { jd_text: jdText })).data
+}
+
+export async function prescreenFeishuJobDraft(id: string, jdText: string, conflicts: JDStructured['conflicts'], signal: AbortSignal) {
+  return (await draftApi.post<{ conditions: string[] }>(draftUrl(id) + '/prescreen/defaults',
+    { jd_text: jdText, conflicts }, { signal, timeout: 180000 })).data.conditions
+}
+
+export async function saveFeishuJobDraft(id: string, revision: number, profile: Parameters<typeof saveJobProfile>[0], parseProof: string) {
+  return (await draftApi.post<{ job: SavedJobProfile }>(draftUrl(id) + '/save', { revision, profile, parse_proof: parseProof })).data.job
+}
+
 export async function processResumes(
   jdText: string,
   files: File[],

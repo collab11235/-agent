@@ -1,6 +1,6 @@
-import { createContext, useContext, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react'
 import { isAxiosError } from 'axios'
-import { api, parseJD } from '../api/client'
+import { api, parseJD, type FeishuJobDraft } from '../api/client'
 
 export type ParsedJob = Awaited<ReturnType<typeof parseJD>>
 type Input = { text: string; filename?: string }
@@ -11,6 +11,7 @@ export type JobTask = Input & {
   error?: string
   visited?: boolean
   savedName?: string
+  draft?: FeishuJobDraft
 }
 type BatchItem = { index: number; result: ParsedJob | null; error: string | null }
 type Board = { tasks: JobTask[]; current: string; message: string }
@@ -18,6 +19,7 @@ type Actions = {
   submit: (inputs: Input[], batch?: boolean) => void
   review: (id: string) => void
   later: () => void
+  stageDraft: (draft: FeishuJobDraft, open: boolean) => void
   saved: (id: string, name: string) => void
   retry: (task: JobTask) => void
   dismiss: () => void
@@ -40,6 +42,18 @@ function safeToOpen() {
 export function JobParseProvider({ children }: { children: ReactNode }) {
   const [board, set] = useState<Board>({ tasks: [], current: '', message: '' })
   const inFlight = useRef(new Set<string>())
+  const stageDraft = useCallback((draft: FeishuJobDraft, open: boolean) => {
+    const task: JobTask = {
+      id: draft.id, text: draft.original_text, result: draft.parsed ?? undefined,
+      state: { parsing: '解析中', review: '待审查', failed: '解析失败', saved: '已保存' }[draft.status] as JobTask['state'],
+      error: draft.error ?? undefined, savedName: draft.saved_job_name ?? undefined, draft,
+    }
+    set(prev => ({
+      ...prev,
+      tasks: [...prev.tasks.filter(item => item.id !== task.id), task],
+      current: open && draft.status === 'review' ? task.id : prev.current === task.id ? '' : prev.current,
+    }))
+  }, [])
   async function run(group: JobTask[], batch: boolean) {
     if (group.some(task => inFlight.current.has(task.id))) return
     group.forEach(task => inFlight.current.add(task.id))
@@ -77,8 +91,9 @@ export function JobParseProvider({ children }: { children: ReactNode }) {
     },
     review(id) { set(prev => ({ ...prev, current: id, tasks: prev.tasks.map(t => t.id === id ? { ...t, visited: true } : t) })) },
     later() { set(prev => ({ ...prev, current: '' })) },
+    stageDraft,
     saved(id, name) { set(prev => ({ tasks: prev.tasks.map(t => t.id === id ? { ...t, savedName: name, state: '已保存' } : t),
-      current: '', message: '岗位「' + name + '」已保存。' })) },
+      current: '', message: prev.tasks.find(t => t.id === id)?.draft ? '' : '岗位「' + name + '」已保存。' })) },
     retry(task) {
       if (task.state !== '解析失败' || inFlight.current.has(task.id)) return
       set(prev => ({ ...prev, tasks: prev.tasks.map(t => t.id === task.id ? { ...t, state: '解析中', error: undefined } : t) }))
@@ -93,8 +108,8 @@ export function JobParseProvider({ children }: { children: ReactNode }) {
 
 export function JobTaskNotice({ inDialog = false }: { inDialog?: boolean }) {
   const board = useJobTasks()
-  const ready = board.tasks.filter(t => t.state === '待审查')
-  const failed = board.tasks.find(t => t.state === '解析失败')
+  const ready = board.tasks.filter(t => !t.draft && t.state === '待审查')
+  const failed = board.tasks.find(t => !t.draft && t.state === '解析失败')
   if (board.current || (!ready.length && !failed && (inDialog || !board.message))) return null
   return <div className="work-alert work-alert-info flex-wrap items-center bg-blue-50 shadow-sm" role="status">
     {ready.length > 0 ? <><span>{ready.length === 1 ? title(ready[0]) : ready.length + ' 个岗位'}解析完成，等待审查。</span>

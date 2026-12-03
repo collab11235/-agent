@@ -3,6 +3,7 @@ import { ListTodo, Loader2, X } from 'lucide-react'
 import { listAnalysisTasks, retryAnalysisTask, type AnalysisTask } from '../api/client'
 
 import { JobTaskRows, useJobTasks } from './JobParseTasks'
+import { InterviewTaskRows, taskActive, useInterviewTasks } from './InterviewTasks'
 
 interface Props {
   open: boolean
@@ -33,6 +34,8 @@ function summary(task: AnalysisTask) {
 }
 
 export function AnalysisTasks({ open, onOpenChange, uploadProgress, submissionId, onView, onBatchCompleted }: Props) {
+  const interviews = useInterviewTasks()
+  const activeInterviews = interviews.tasks.filter(taskActive).length
   const { tasks: jobs } = useJobTasks()
   const activeJobs = jobs.filter(job => job.state === '解析中').length
   const readyJobs = jobs.filter(job => job.state === '待审查').length
@@ -136,6 +139,7 @@ export function AnalysisTasks({ open, onOpenChange, uploadProgress, submissionId
       onClick={() => onOpenChange(!open)}>
       <ListTodo size={17} aria-hidden="true" />
       分析任务
+      {activeInterviews > 0 && <span className="text-xs">{activeInterviews} 个面试任务处理中</span>}
       {activeJobs > 0 && <span className="text-xs">{activeJobs} 个岗位解析中</span>}
       {readyJobs > 0 && <span className="text-xs">{readyJobs} 个岗位待审查</span>}
       {(uploadLabel || pending.length > 0) &&
@@ -153,7 +157,8 @@ export function AnalysisTasks({ open, onOpenChange, uploadProgress, submissionId
       {error && <p role="alert" className="work-alert work-alert-error mt-3">{error}</p>}
       {!loaded && !error && <p role="status" className="mt-4 work-muted flex items-center gap-1.5"><Loader2 aria-hidden="true" className="size-4 animate-spin text-brand-500" />正在加载任务…</p>}
       <JobTaskRows onSelect={() => onOpenChange(false)} />
-      {loaded && !jobs.length && !tasks.length && !error && !uploadLabel && <p className="mt-4 work-muted">暂无分析任务</p>}
+      <InterviewTaskRows onSelect={() => onOpenChange(false)} />
+      {loaded && !jobs.length && !tasks.length && !interviews.tasks.length && !error && !uploadLabel && <p className="mt-4 work-muted">暂无分析任务</p>}
       {[{ title: '进行中', items: [...pending].reverse() }, { title: '最近任务', items: recent }].map(group =>
         group.items.length > 0 && <div className="mt-4" key={group.title}>
           <h3 className="mb-2 text-xs font-semibold text-slate-500">{group.title}</h3>

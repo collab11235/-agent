@@ -248,6 +248,8 @@ def delete_candidate(key: UUID, candidate_id: UUID) -> bool:
             return False
         details = row[0]
         details["candidates"] = [item for item in details["candidates"] if item["candidate_id"] != candidate_key]
+        if conn.execute("SELECT to_regclass('hopewise_interview_tasks')").fetchone()[0]:
+            conn.execute("DELETE FROM hopewise_interview_tasks WHERE batch_id=%s AND candidate_id=%s", (key, candidate_id))
         for field in ("interview_reviews", "candidate_reviews", "candidate_follow_up", "analysis_feedback"):
             details.get(field, {}).pop(candidate_key, None)
         if details["candidates"]:
@@ -298,6 +300,13 @@ def save_interview_review(key: UUID, candidate_id: UUID, revision: int, values: 
         reviews[candidate_key] = saved
         conn.execute("UPDATE hopewise_analysis_history SET details=details || %s WHERE id=%s",
                      (Jsonb({"interview_reviews": reviews}), key))
+        confirmed = saved.get('confirmed')
+        if not saved.get('draft') and confirmed and confirmed.get('input_key') and conn.execute(
+                "SELECT to_regclass('hopewise_interview_tasks')").fetchone()[0]:
+            conn.execute("""UPDATE hopewise_interview_tasks SET status='published',phase='已确认并同步报告',result=%s
+                WHERE batch_id=%s AND candidate_id=%s AND kind='review' AND status='done'
+                AND result->'draft'->>'input_key'=%s""",
+                (Jsonb({k: v for k, v in saved.items() if k != 'recent_drafts'}), key, candidate_id, confirmed['input_key']))
         return saved
 
 

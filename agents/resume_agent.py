@@ -34,16 +34,13 @@ from agents.interview_review import (
 )
 from tools.parse_result import SourcePart
 from agents.analysis_theme import grounded_report, validate_dimensions
-from tools.pdf_tool import parse_pdf
-from tools.docx_tool import parse_docx
-from tools.ocr_tool import OCR_UNAVAILABLE, parse_with_ocr
+from tools.ocr_tool import OCR_UNAVAILABLE
+from tools.resume_parser import MAX_RESUME_FILE_BYTES, UNSUPPORTED_FORMAT, parse_resume
 from agents.llm_client import ModelCallError, build_chain, invoke_with_retry
 from server.ws.manager import manager
 
 logger = get_logger(__name__)
 _settings = get_settings()
-
-OCR_CONFIDENCE_THRESHOLD = 0.5  # trigger OCR when primary confidence < this
 
 # Combined model response cache, scoped to model, prompt, text and rubric.
 _eval_cache = diskcache.Cache(_settings.CACHE_DIR)
@@ -118,7 +115,7 @@ async def parse_file_node(state: ResumeState) -> dict[str, Any]:
 
     try:
         with open(state["file_path"], "rb") as f:
-            file_bytes = f.read()
+            file_bytes = f.read(MAX_RESUME_FILE_BYTES + 1)
     except OSError as e:
         logger.error("file_read_error", file=state["file_name"], error=str(e))
         return {
@@ -129,26 +126,15 @@ async def parse_file_node(state: ResumeState) -> dict[str, Any]:
             "error": "无法读取此简历文件。",
         }
 
-    if state["file_type"] == "pdf":
-        result = await asyncio.to_thread(parse_pdf, file_bytes, state["file_name"])
-        if result.confidence < OCR_CONFIDENCE_THRESHOLD and not result.error:
-            logger.info("low_confidence_falling_back_to_ocr",
-                        file=state["file_name"], confidence=result.confidence)
-            await _emit(state["session_id"], state["candidate_id"], "parsing",
-                        f"文本提取置信度为 {result.confidence:.0%}，正在识别图片文字…")
-            ocr = await asyncio.to_thread(parse_with_ocr, file_bytes, state["file_name"])
-            if ocr.confidence > result.confidence or not result.text.strip():
-                result = ocr
-    elif state["file_type"] == "docx":
-        result = await asyncio.to_thread(parse_docx, file_bytes, state["file_name"])
-    else:
-        return {
-            "raw_text": None,
-            "parse_method": "failed",
-            "parse_error": "此简历的文件格式不受支持。",
-            "stage": "error",
-            "error": "此简历的文件格式不受支持。",
-        }
+    event_loop = asyncio.get_running_loop()
+
+    def report_ocr_fallback(confidence: float) -> None:
+        event = _emit(state["session_id"], state["candidate_id"], "parsing",
+                      f"文本提取置信度为 {confidence:.0%}，正在识别图片文字…")
+        asyncio.run_coroutine_threadsafe(event, event_loop).result()
+
+    result = await asyncio.to_thread(parse_resume, file_bytes, state["file_name"],
+                                     on_ocr_fallback=report_ocr_fallback)
 
     if result.error or not result.text.strip():
         return {
@@ -156,7 +142,8 @@ async def parse_file_node(state: ResumeState) -> dict[str, Any]:
             "parse_method": "failed",
             "parse_error": result.error or "Empty text extracted",
             "stage": "error",
-            "error": OCR_UNAVAILABLE if result.error == OCR_UNAVAILABLE else "未能提取简历文本，请检查文件内容。",
+            "error": (result.error if result.error in {OCR_UNAVAILABLE, UNSUPPORTED_FORMAT}
+                      else "未能提取简历文本，请检查文件内容。"),
         }
 
     if re.match(r"简历分析\s*Agent\s*(?:[·•]\s*)?候选人报告", result.text.lstrip()) and "评分依据" in result.text:

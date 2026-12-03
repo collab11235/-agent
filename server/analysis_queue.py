@@ -5,6 +5,7 @@ import asyncio
 import shutil
 import tempfile
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
@@ -23,6 +24,21 @@ settings = get_settings()
 WORKER_LOCK = 618510239
 
 
+class SubmissionConflict(ValueError):
+    """A stable submission key was already used for different inputs."""
+
+
+class RetryInProgress(ValueError):
+    """A retry for this candidate has already been queued."""
+
+
+@dataclass(frozen=True)
+class SubmissionReceipt:
+    task_id: str
+    total_files: int
+    skipped: list[str]
+
+
 @contextmanager
 def connect():
     with psycopg.connect(settings.DATABASE_URL, connect_timeout=4, row_factory=dict_row) as conn:
@@ -38,16 +54,71 @@ def connect():
         yield conn
 
 
+def _ensure_submission_table(conn):
+    if not conn.execute("SELECT to_regclass('hopewise_feishu_analysis_submission') AS name").fetchone()["name"]:
+        conn.execute("SELECT pg_advisory_xact_lock(618510237)")
+        conn.execute("""CREATE TABLE IF NOT EXISTS hopewise_feishu_analysis_submission (
+            submission_key text PRIMARY KEY, fingerprint text NOT NULL,
+            task_id uuid NOT NULL REFERENCES hopewise_analysis_queue(id) ON DELETE CASCADE
+        )""")
+
+
+def _submission_receipt(conn, submission_key: str, fingerprint: str) -> SubmissionReceipt | None:
+    row = conn.execute("""SELECT q.id, s.fingerprint,
+        jsonb_array_length(q.payload->'files') AS total_files, q.payload->'upload_skipped' AS skipped
+        FROM hopewise_feishu_analysis_submission AS s
+        JOIN hopewise_analysis_queue AS q ON q.id=s.task_id WHERE s.submission_key=%s""",
+        (submission_key,)).fetchone()
+    if row is None:
+        return None
+    if row["fingerprint"] != fingerprint:
+        raise SubmissionConflict
+    return SubmissionReceipt(str(row["id"]), row["total_files"], row["skipped"])
+
+
+def _lock_submission(conn, submission_key: str):
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"feishu-submit:{submission_key}",))
+
+
+def lookup_submission(submission_key: str, fingerprint: str) -> SubmissionReceipt | None:
+    with connect() as conn:
+        _ensure_submission_table(conn)
+        _lock_submission(conn, submission_key)
+        return _submission_receipt(conn, submission_key, fingerprint)
+
+
+def enqueue_submission(task_id: str, payload: dict, submission_key: str, fingerprint: str) -> SubmissionReceipt:
+    with connect() as conn:
+        _ensure_submission_table(conn)
+        _lock_submission(conn, submission_key)
+        receipt = _submission_receipt(conn, submission_key, fingerprint)
+        if receipt is not None:
+            return receipt
+        if _retry_in_progress(conn, payload.get("retry_source")):
+            raise RetryInProgress
+        _insert_task(conn, task_id, payload)
+        conn.execute("""INSERT INTO hopewise_feishu_analysis_submission(submission_key, fingerprint, task_id)
+            VALUES (%s, %s, %s)""", (submission_key, fingerprint, task_id))
+        return SubmissionReceipt(task_id, len(payload["files"]), payload["upload_skipped"])
+
+
+def _insert_task(conn, task_id: str, payload: dict):
+    conn.execute("INSERT INTO hopewise_analysis_queue(id, payload) VALUES (%s, %s)", (task_id, Jsonb(payload)))
+
+
+def _retry_in_progress(conn, source: str | None) -> bool:
+    if not source:
+        return False
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (source,))
+    return conn.execute("""SELECT 1 FROM hopewise_analysis_queue
+        WHERE payload->>'retry_source'=%s AND status IN ('queued', 'running') LIMIT 1""", (source,)).fetchone() is not None
+
+
 def enqueue(task_id: str, payload: dict) -> bool:
     with connect() as conn:
-        source = payload.get("retry_source")
-        if source:
-            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (source,))
-            if conn.execute("""SELECT 1 FROM hopewise_analysis_queue
-                WHERE payload->>'retry_source'=%s AND status IN ('queued', 'running') LIMIT 1""", (source,)).fetchone():
-                return False
-        conn.execute("INSERT INTO hopewise_analysis_queue(id, payload) VALUES (%s, %s)",
-                     (task_id, Jsonb(payload)))
+        if _retry_in_progress(conn, payload.get("retry_source")):
+            return False
+        _insert_task(conn, task_id, payload)
         return True
 
 
@@ -56,6 +127,13 @@ def set_status(task_id, status, detail="", completed=0, failed=0, skipped=0):
         conn.execute("""UPDATE hopewise_analysis_queue
                         SET status=%s, detail=%s, completed=%s, failed=%s, skipped=%s WHERE id=%s""",
                      (status, detail, completed, failed, skipped, task_id))
+
+
+def get_task(task_id: UUID):
+    with connect() as conn:
+        return conn.execute("""SELECT id, status, completed, failed, skipped, detail,
+            jsonb_array_length(payload->'files') AS total, payload->'upload_skipped' AS upload_skipped
+            FROM hopewise_analysis_queue WHERE id=%s""", (task_id,)).fetchone()
 
 
 def list_tasks():

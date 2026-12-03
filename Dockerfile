@@ -13,8 +13,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 # Install Python deps first (better layer caching)
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt requirements-feishu.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -r requirements-feishu.txt
 
 # ── Stage 2: app ──────────────────────────────────────────────────────────────
 FROM base AS app
@@ -24,6 +24,7 @@ COPY tools/ ./tools/
 COPY models/ ./models/
 COPY server/ ./server/
 COPY core/ ./core/
+COPY feishu_bot/ ./feishu_bot/
 COPY prompts/ ./prompts/
 
 # Create runtime directories
@@ -31,4 +32,4 @@ RUN mkdir -p cache uploads
 
 EXPOSE 8000
 
-CMD ["uvicorn", "server.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+CMD ["uvicorn", "server.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-access-log"]
